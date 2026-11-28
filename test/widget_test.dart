@@ -1,10 +1,10 @@
 import 'package:camera_trap_app/app.dart';
+import 'package:camera_trap_app/data/fake/fake_camera_service.dart';
 import 'package:camera_trap_app/data/settings_repository.dart';
 import 'package:camera_trap_app/features/configuration/view/configuration_screen.dart';
 import 'package:camera_trap_app/features/dashboard/widgets/camera_card.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:camera_trap_app/data/fake/fake_camera_service.dart';
 
 CameraTrapApp testApp({bool fail = false}) => CameraTrapApp(
   cameraService: FakeCameraService(delay: Duration.zero, fail: fail),
@@ -75,5 +75,81 @@ void main() {
 
     expect(find.byType(ConfigurationScreen), findsNothing);
     expect(find.byType(CameraCard), findsNWidgets(3));
+  });
+
+  testWidgets('Tapping + lets the user add a new camera to the dashboard', (
+    WidgetTester tester,
+  ) async {
+    await tester.pumpWidget(testApp());
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byKey(const Key('add_camera_button')));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Add camera'), findsOneWidget);
+
+    await tester.enterText(
+      find.byKey(const Key('camera_name_field')),
+      'North Clearing',
+    );
+    await tester.enterText(
+      find.byKey(const Key('camera_mac_field')),
+      'aa:bb:cc:dd:ee:ff',
+    );
+    await tester.tap(find.byKey(const Key('confirm_add_camera_button')));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Add camera'), findsNothing);
+    expect(find.text('North Clearing'), findsOneWidget);
+    expect(find.byType(CameraCard), findsNWidgets(4));
+  });
+
+  testWidgets('Adding a camera with an existing MAC shows an inline error', (
+    WidgetTester tester,
+  ) async {
+    await tester.pumpWidget(testApp());
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byKey(const Key('add_camera_button')));
+    await tester.pumpAndSettle();
+
+    await tester.enterText(
+      find.byKey(const Key('camera_name_field')),
+      'Duplicate Camera',
+    );
+    await tester.enterText(
+      find.byKey(const Key('camera_mac_field')),
+      '00:11:22:33:44:01',
+    );
+    await tester.tap(find.byKey(const Key('confirm_add_camera_button')));
+    await tester.pumpAndSettle();
+
+    expect(find.text('This camera is already added'), findsOneWidget);
+    expect(find.text('Add camera'), findsOneWidget);
+  });
+
+  testWidgets('Applied configuration is restored when reopening the camera', (
+    WidgetTester tester,
+  ) async {
+    await tester.pumpWidget(testApp());
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Camera 1'));
+    await tester.pumpAndSettle();
+
+    tester
+        .widget<Slider>(find.byKey(const Key('ai_threshold_slider')))
+        .onChanged!(0.35);
+    await tester.pump();
+    await tester.tap(find.byKey(const Key('apply_button')));
+    await tester.pumpAndSettle();
+
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Camera 1'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('AI Threshold: 35%'), findsOneWidget);
   });
 }

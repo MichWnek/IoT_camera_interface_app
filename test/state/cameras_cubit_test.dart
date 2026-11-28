@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:bloc_test/bloc_test.dart';
 import 'package:camera_trap_app/data/camera_service.dart';
+import 'package:camera_trap_app/data/database/camera_database_repository.dart';
 import 'package:camera_trap_app/data/models/camera_config.dart';
 import 'package:camera_trap_app/data/models/camera_trap.dart';
 import 'package:camera_trap_app/data/models/device_status.dart';
@@ -16,13 +17,36 @@ class _ControlledService implements CameraService {
 
   final List<CameraTrap> cameras;
   bool fail = false;
+  int _nextId = 100;
   final Map<String, StreamController<DeviceStatus>> statusControllers = {};
 
   @override
   Future<List<CameraTrap>> loadCameras() async {
     if (fail) throw Exception('load failed');
-    return cameras;
+    return List.of(cameras);
   }
+
+  @override
+  Future<CameraTrap> addCamera({
+    required String name,
+    required String bleMac,
+  }) async {
+    final normalized = bleMac.trim().toUpperCase();
+    if (cameras.any((c) => c.bleMac.toUpperCase() == normalized)) {
+      throw DuplicateBleMacException(normalized);
+    }
+    final added = CameraTrap(
+      id: '${_nextId++}',
+      name: name.trim(),
+      bleMac: normalized,
+    );
+    cameras.add(added);
+    return added;
+  }
+
+  @override
+  Future<CameraConfig> loadConfig(String cameraId) async =>
+      CameraConfig.defaults;
 
   @override
   Stream<DeviceStatus> watchStatus(String cameraId) =>
@@ -118,5 +142,34 @@ void main() {
 
     await cubit.close();
     expect(service.statusControllers['1']!.hasListener, isFalse);
+  });
+
+  test('addCamera appends the new camera and watches its status', () async {
+    final cubit = CamerasCubit(service);
+    await cubit.load();
+
+    final added = await cubit.addCamera(name: 'Alpha', bleMac: 'cc');
+    final state = cubit.state as CamerasLoaded;
+    expect(state.cameras.map((c) => c.name), ['Alpha', 'One', 'Two']);
+    expect(service.statusControllers[added.id]!.hasListener, isTrue);
+
+    service.statusControllers[added.id]!.add(statusB);
+    await Future<void>.delayed(Duration.zero);
+    expect((cubit.state as CamerasLoaded).byId(added.id)!.status, statusB);
+
+    await cubit.close();
+  });
+
+  test('addCamera rethrows duplicate MAC without changing state', () async {
+    final cubit = CamerasCubit(service);
+    await cubit.load();
+
+    await expectLater(
+      cubit.addCamera(name: 'Duplicate', bleMac: 'aa'),
+      throwsA(isA<DuplicateBleMacException>()),
+    );
+    expect((cubit.state as CamerasLoaded).cameras.length, 2);
+
+    await cubit.close();
   });
 }

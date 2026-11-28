@@ -1,6 +1,8 @@
+import 'package:camera_trap_app/data/camera_service.dart';
 import 'package:camera_trap_app/data/models/camera_config.dart';
 import 'package:camera_trap_app/data/models/camera_trap.dart';
 import 'package:camera_trap_app/features/configuration/view/configuration_screen.dart';
+import 'package:camera_trap_app/features/dashboard/widgets/add_camera_dialog.dart';
 import 'package:camera_trap_app/features/dashboard/widgets/camera_card.dart';
 import 'package:camera_trap_app/features/settings/view/settings_screen.dart';
 import 'package:camera_trap_app/state/cameras_cubit.dart';
@@ -11,20 +13,49 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 class DashboardScreen extends StatelessWidget {
   const DashboardScreen({super.key});
 
-  void _openConfiguration(BuildContext context, CameraTrap camera) {
-    Navigator.of(context).push(
+  Future<void> _openConfiguration(
+    BuildContext context,
+    CameraTrap camera,
+  ) async {
+    final service = context.read<CameraService>();
+    final navigator = Navigator.of(context);
+    CameraConfig initialConfig;
+    try {
+      initialConfig = await service.loadConfig(camera.id);
+    } catch (_) {
+      initialConfig = CameraConfig.defaults;
+    }
+    if (!context.mounted) return;
+    await navigator.push(
       MaterialPageRoute<void>(
         builder: (_) => ConfigurationScreen(
           cameraId: camera.id,
-          initialConfig: CameraConfig.defaults,
+          initialConfig: initialConfig,
         ),
       ),
     );
   }
 
+  Future<void> _openAddCameraDialog(BuildContext context) async {
+    final cubit = context.read<CamerasCubit>();
+    final messenger = ScaffoldMessenger.of(context);
+    final added = await showDialog<bool>(
+      context: context,
+      builder: (_) => AddCameraDialog(
+        onAdd: ({required name, required bleMac}) async {
+          await cubit.addCamera(name: name, bleMac: bleMac);
+        },
+      ),
+    );
+    if (added == true && context.mounted) {
+      messenger.showSnackBar(const SnackBar(content: Text('Camera added')));
+    }
+  }
+
   void _openSettings(BuildContext context) {
-    Navigator.of(context)
-        .push(MaterialPageRoute<void>(builder: (_) => const SettingsScreen()));
+    Navigator.of(
+      context,
+    ).push(MaterialPageRoute<void>(builder: (_) => const SettingsScreen()));
   }
 
   @override
@@ -71,7 +102,9 @@ class DashboardScreen extends StatelessWidget {
         },
       ),
       floatingActionButton: FloatingActionButton(
-        onPressed: () {},
+        key: const Key('add_camera_button'),
+        tooltip: 'Add camera',
+        onPressed: () => _openAddCameraDialog(context),
         child: const Icon(Icons.add),
       ),
     );

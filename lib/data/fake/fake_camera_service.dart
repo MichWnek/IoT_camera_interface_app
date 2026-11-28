@@ -1,4 +1,6 @@
 import 'package:camera_trap_app/data/camera_service.dart';
+import 'package:camera_trap_app/data/database/camera_database_repository.dart';
+import 'package:camera_trap_app/data/database/camera_record.dart';
 import 'package:camera_trap_app/data/models/camera_config.dart';
 import 'package:camera_trap_app/data/models/camera_trap.dart';
 import 'package:camera_trap_app/data/models/device_status.dart';
@@ -12,7 +14,7 @@ class FakeCameraService implements CameraService {
     this.pingDelay = const Duration(milliseconds: 200),
     this.fail = false,
     this.failApply = false,
-  }) : cameras = cameras ?? sampleCameras();
+  }) : cameras = List.of(cameras ?? sampleCameras());
 
   final List<CameraTrap> cameras;
   final Duration delay;
@@ -20,6 +22,9 @@ class FakeCameraService implements CameraService {
   final Duration pingDelay;
   final bool fail;
   final bool failApply;
+
+  final Map<String, CameraConfig> _configs = {};
+  int _nextId = 100;
 
   static List<CameraTrap> sampleCameras() => [
     CameraTrap(
@@ -51,8 +56,35 @@ class FakeCameraService implements CameraService {
     if (fail) {
       throw Exception('Could not load cameras');
     }
-    return cameras;
+    return List.of(cameras);
   }
+
+  @override
+  Future<CameraTrap> addCamera({
+    required String name,
+    required String bleMac,
+  }) async {
+    await Future.delayed(delay);
+    final normalizedMac = CameraRecord.normalizeBleMac(bleMac);
+    final alreadyExists = cameras.any(
+      (camera) => CameraRecord.normalizeBleMac(camera.bleMac) == normalizedMac,
+    );
+    if (alreadyExists) {
+      throw DuplicateBleMacException(normalizedMac);
+    }
+
+    final camera = CameraTrap(
+      id: '${_nextId++}',
+      name: name.trim(),
+      bleMac: normalizedMac,
+    );
+    cameras.add(camera);
+    return camera;
+  }
+
+  @override
+  Future<CameraConfig> loadConfig(String cameraId) async =>
+      _configs[cameraId] ?? CameraConfig.defaults;
 
   /// Online cameras lose 1% battery per [statusInterval] until they reach 0.
   /// Offline and never-connected cameras send nothing.
@@ -90,5 +122,6 @@ class FakeCameraService implements CameraService {
     if (failApply) {
       throw Exception('Could not apply configuration');
     }
+    _configs[cameraId] = config;
   }
 }

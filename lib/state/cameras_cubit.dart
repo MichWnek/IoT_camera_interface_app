@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:camera_trap_app/data/camera_service.dart';
+import 'package:camera_trap_app/data/models/camera_trap.dart';
 import 'package:camera_trap_app/data/models/device_status.dart';
 import 'package:camera_trap_app/state/cameras_state.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
@@ -23,16 +24,43 @@ class CamerasCubit extends Cubit<CamerasState> {
       emit(CamerasLoaded(cameras));
 
       for (final camera in cameras) {
-        _statusSubscriptions.add(
-          _service
-              .watchStatus(camera.id)
-              .listen((status) => _onStatus(camera.id, status)),
-        );
+        _watchCamera(camera.id);
       }
     } catch (_) {
       if (isClosed) return;
       emit(const CamerasError("Couldn't load cameras"));
     }
+  }
+
+  /// Adds a new camera and updates the loaded list.
+  ///
+  /// Errors from the service (such as duplicate BLE addresses) propagate to
+  /// the caller so the UI can show inline feedback.
+  Future<CameraTrap> addCamera({
+    required String name,
+    required String bleMac,
+  }) async {
+    final added = await _service.addCamera(name: name, bleMac: bleMac);
+    if (isClosed) return added;
+
+    final current = state;
+    if (current is CamerasLoaded) {
+      final updated = [...current.cameras, added]
+        ..sort((a, b) => a.name.compareTo(b.name));
+      emit(CamerasLoaded(updated));
+      _watchCamera(added.id);
+    } else {
+      await load();
+    }
+    return added;
+  }
+
+  void _watchCamera(String cameraId) {
+    _statusSubscriptions.add(
+      _service
+          .watchStatus(cameraId)
+          .listen((status) => _onStatus(cameraId, status)),
+    );
   }
 
   void _onStatus(String cameraId, DeviceStatus status) {

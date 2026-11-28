@@ -1,13 +1,19 @@
-import 'package:flutter/material.dart';
 import 'package:camera_trap_app/app.dart';
-import 'package:camera_trap_app/data/fake/fake_camera_service.dart';
-import 'package:camera_trap_app/data/settings_repository.dart';
+import 'package:camera_trap_app/data/database/app_database.dart';
+import 'package:camera_trap_app/data/database/camera_database_repository.dart';
+import 'package:camera_trap_app/data/database/sqlite_camera_service.dart';
+import 'package:camera_trap_app/data/database/sqlite_settings_repository.dart';
+import 'package:flutter/material.dart';
 
-void main() {
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  final database = await AppDatabase.open();
+  final cameraRepository = CameraDatabaseRepository(database);
+
   runApp(
     CameraTrapApp(
-      cameraService: FakeCameraService(),
-      settingsRepository: InMemorySettingsRepository(),
+      cameraService: SqliteCameraService(cameraRepository),
+      settingsRepository: SqliteSettingsRepository(database),
     ),
   );
 }

@@ -11,7 +11,8 @@ abstract interface class SettingsRepository {
   Future<void> saveThemePreference(ThemePreference preference);
 }
 
-/// Keeps settings in memory only; used in tests.
+/// Keeps settings for as long as the app runs; they reset on restart.
+// TODO: replace with a persistent implementation once the local database lands.
 class InMemorySettingsRepository implements SettingsRepository {
   InMemorySettingsRepository([this._themePreference = ThemePreference.system]);
 

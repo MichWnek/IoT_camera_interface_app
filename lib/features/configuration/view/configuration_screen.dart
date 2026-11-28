@@ -1,57 +1,181 @@
 import 'dart:async';
 
-import 'package:flutter/material.dart';
-import 'package:flutter_bloc/flutter_bloc.dart';
+import 'package:camera_trap_app/data/ble/ble_types.dart';
+import 'package:camera_trap_app/data/camera/camera_protocol.dart';
 import 'package:camera_trap_app/data/camera_service.dart';
 import 'package:camera_trap_app/data/models/camera_config.dart';
+import 'package:camera_trap_app/data/models/camera_event.dart';
 import 'package:camera_trap_app/data/models/camera_trap.dart';
+import 'package:camera_trap_app/features/configuration/widgets/config_form.dart';
+import 'package:camera_trap_app/features/configuration/widgets/connection_panel.dart';
+import 'package:camera_trap_app/features/shared/widgets/bluetooth_problem.dart';
 import 'package:camera_trap_app/features/shared/widgets/status_summary.dart';
+import 'package:camera_trap_app/state/bluetooth_cubit.dart';
+import 'package:camera_trap_app/state/camera_session_cubit.dart';
 import 'package:camera_trap_app/state/cameras_cubit.dart';
 import 'package:camera_trap_app/state/cameras_state.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_bloc/flutter_bloc.dart';
 
-class ConfigurationScreen extends StatefulWidget {
+/// One camera: connects to it while open, shows its status and lets the
+/// user change its configuration and send it commands.
+///
+/// Works for saved cameras (from the dashboard) and ones just found nearby;
+/// the latter can be added to the user's cameras from here.
+class ConfigurationScreen extends StatelessWidget {
   const ConfigurationScreen({
     super.key,
     required this.cameraId,
-    required this.initialConfig,
+    required this.name,
   });
 
   final String cameraId;
-  final CameraConfig initialConfig;
+  final String name;
 
   @override
-  State<ConfigurationScreen> createState() => _ConfigurationScreenState();
+  Widget build(BuildContext context) {
+    // Connecting starts once Bluetooth is ready; see _ConfigurationViewState.
+    return BlocProvider(
+      create: (context) =>
+          CameraSessionCubit(context.read<CameraService>(), cameraId),
+      child: _ConfigurationView(cameraId: cameraId, name: name),
+    );
+  }
 }
 
-class _ConfigurationScreenState extends State<ConfigurationScreen> {
+/// E.g. "Animal detected: fox (87%), 2 of 3 frames".
+String describeEvent(CameraEvent event) {
+  final what = event.className.isEmpty
+      ? 'nothing recognised'
+      : '${event.className} (${event.scorePercent}%)';
+  return event.isAnimal
+      ? 'Animal detected: $what, ${event.hits} of ${event.framesChecked} frames'
+      : 'Motion, but no animal: best guess $what';
+}
+
+class _ConfigurationView extends StatefulWidget {
+  const _ConfigurationView({required this.cameraId, required this.name});
+
+  final String cameraId;
+  final String name;
+
+  @override
+  State<_ConfigurationView> createState() => _ConfigurationViewState();
+}
+
+class _ConfigurationViewState extends State<_ConfigurationView> {
+  /// What the camera has, as far as the app knows.
   late CameraConfig _saved;
+
+  /// What the user is editing.
   late CameraConfig _draft;
+
+  /// Whether [_saved] came from the camera, rather than the defaults.
+  late bool _savedIsFromCamera;
+
   bool _pinging = false;
   bool _applying = false;
+  bool _sendingCommand = false;
+
+  /// Kept for [dispose], where the context can no longer be used.
+  late final CamerasCubit _cameras;
 
   @override
   void initState() {
     super.initState();
-    _saved = widget.initialConfig;
-    _draft = widget.initialConfig;
+    _cameras = context.read<CamerasCubit>();
+    final known = _camera(_cameras.state)?.config;
+    _saved = _draft = known ?? CameraConfig.defaults;
+    _savedIsFromCamera = known != null;
+    // Otherwise the Bluetooth listener in build connects once it's ready.
+    if (context.read<BluetoothCubit>().state == BleAvailability.ready) {
+      context.read<CameraSessionCubit>().connect();
+    }
+  }
+
+  /// Leaving while connected offers to put the camera to sleep: otherwise
+  /// it stays awake (service mode) for up to 5 minutes, using battery.
+  Future<void> _onLeave() async {
+    final navigator = Navigator.of(context);
+    final session = context.read<CameraSessionCubit>();
+    final sleep = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Put the camera to sleep?'),
+        content: const Text(
+          'Otherwise it stays awake for up to 5 minutes, using battery.',
+        ),
+        actions: [
+          TextButton(
+            key: const Key('leave_awake_button'),
+            onPressed: () => Navigator.of(context).pop(false),
+            child: const Text('Leave awake'),
+          ),
+          FilledButton(
+            key: const Key('sleep_and_leave_button'),
+            onPressed: () => Navigator.of(context).pop(true),
+            child: const Text('Sleep'),
+          ),
+        ],
+      ),
+    );
+    if (sleep == null || !mounted) return; // dismissed: stay
+    if (sleep) {
+      try {
+        await session.sleep();
+      } catch (_) {
+        // Leaving anyway; the camera sleeps by itself after 5 minutes.
+      }
+    }
+    if (mounted) navigator.pop();
+  }
+
+  /// Leaving closes the session without it emitting "disconnected", so the
+  /// listener in build doesn't see it: mark the camera offline here, or the
+  /// dashboard would keep showing it as connected.
+  @override
+  void dispose() {
+    _cameras.markOffline(widget.cameraId);
+    super.dispose();
+  }
+
+  CameraTrap? _camera(CamerasState state) => switch (state) {
+    CamerasLoaded loaded => loaded.byId(widget.cameraId),
+    _ => null,
+  };
+
+  /// The camera's configuration arrived: when connecting, or after applying.
+  /// Edits in progress are kept.
+  void _onCameraConfig(CameraConfig config) {
+    setState(() {
+      if (_draft == _saved) _draft = config;
+      _saved = config;
+      _savedIsFromCamera = true;
+    });
   }
 
   void _showMessage(String message) {
     ScaffoldMessenger.of(context)
-        .showSnackBar(SnackBar(content: Text(message)));
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(message)));
   }
 
+  static String _failure(Object error) => switch (error) {
+    TimeoutException() => 'No response from camera',
+    CameraCommandException(:final message) => 'The camera refused: $message',
+    CameraDisconnectedException() => 'Not connected to the camera',
+    _ => 'Something went wrong',
+  };
+
   Future<void> _ping() async {
-    final service = context.read<CameraService>();
+    final session = context.read<CameraSessionCubit>();
     setState(() => _pinging = true);
     String message;
     try {
-      final rtt = await service
-          .ping(widget.cameraId)
-          .timeout(const Duration(seconds: 1));
+      final rtt = await session.ping().timeout(const Duration(seconds: 5));
       message = 'Echo in ${rtt.inMilliseconds} ms';
-    } on TimeoutException {
-      message = 'No response from camera';
+    } catch (e) {
+      message = _failure(e);
     } finally {
       if (mounted) setState(() => _pinging = false);
     }
@@ -60,18 +184,17 @@ class _ConfigurationScreenState extends State<ConfigurationScreen> {
   }
 
   Future<void> _apply() async {
-    final service = context.read<CameraService>();
-    final config = _draft;
+    final session = context.read<CameraSessionCubit>();
     setState(() => _applying = true);
     String message;
     try {
-      await service
-          .applyConfig(widget.cameraId, config)
-          .timeout(const Duration(seconds: 5));
-      if (mounted) setState(() => _saved = config);
+      final stored = await session.applyConfig(_draft);
+      if (mounted) _onCameraConfig(stored);
       message = 'Configuration applied';
     } on TimeoutException {
       message = 'No response from camera, configuration not applied';
+    } on CameraCommandException catch (e) {
+      message = 'The camera refused the configuration: ${e.message}';
     } catch (_) {
       message = 'Could not apply configuration';
     } finally {
@@ -86,94 +209,243 @@ class _ConfigurationScreenState extends State<ConfigurationScreen> {
     _showMessage('Configuration reset');
   }
 
+  /// Runs a device command, with the buttons disabled meanwhile.
+  Future<void> _command(
+    Future<void> Function(CameraSessionCubit session) command, {
+    String? done,
+  }) async {
+    final session = context.read<CameraSessionCubit>();
+    setState(() => _sendingCommand = true);
+    String? message = done;
+    try {
+      await command(session);
+    } catch (e) {
+      message = _failure(e);
+    } finally {
+      if (mounted) setState(() => _sendingCommand = false);
+    }
+    if (!mounted || message == null) return;
+    _showMessage(message);
+  }
+
+  void _addToCameras(CameraSessionState session) {
+    context.read<CamerasCubit>().addCamera(
+      CameraTrap(
+        id: widget.cameraId,
+        name: widget.name,
+        bleMac: widget.cameraId,
+        status: session.status,
+        config: session.config,
+      ),
+    );
+    _showMessage('Added to your cameras');
+  }
+
   @override
   Widget build(BuildContext context) {
     final text = Theme.of(context).textTheme;
-
-    // Rebuilds only when this camera changes, e.g. on a live status update.
-    final camera = context.select<CamerasCubit, CameraTrap?>(
-      (cubit) => switch (cubit.state) {
-        CamerasLoaded loaded => loaded.byId(widget.cameraId),
-        _ => null,
-      },
+    final session = context.watch<CameraSessionCubit>().state;
+    final cameras = context.select<CamerasCubit, CamerasState>(
+      (cubit) => cubit.state,
     );
+    final camera = _camera(cameras);
+    final canAdd = cameras is CamerasLoaded && camera == null;
 
+    final bluetoothProblem = BluetoothProblem.of(
+      context.watch<BluetoothCubit>().state,
+      context.read<BluetoothCubit>(),
+    );
+    final connected = session.isConnected;
     final hasChanges = _saved != _draft;
-    final canEdit = !_applying;
+    // During a detection the camera answers nothing else.
+    final canCommand = session.canCommand && !_sendingCommand;
+    final lastEvent = session.lastEvent;
+    final lastEventTime = lastEvent?.time;
 
-    return Scaffold(
-      appBar: AppBar(title: Text('Configuration', style: text.titleLarge)),
-      body: ListView(
-        children: [
-          Padding(
-            padding: const EdgeInsets.all(16.0),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                if (camera != null) ...[
-                  Text(camera.name, style: text.titleMedium),
-                  const SizedBox(height: 4),
-                ],
-                StatusSummary(status: camera?.status),
+    return MultiBlocListener(
+      listeners: [
+        BlocListener<BluetoothCubit, BleAvailability>(
+          listener: (context, availability) {
+            final session = context.read<CameraSessionCubit>();
+            if (availability == BleAvailability.ready) {
+              if (!session.state.isConnected && !session.state.isBusy) {
+                session.connect();
+              }
+            } else if (session.state.isBusy) {
+              // Searching can't work now; the panel says why.
+              session.cancel();
+            }
+          },
+        ),
+        BlocListener<CameraSessionCubit, CameraSessionState>(
+          listenWhen: (previous, current) =>
+              current.config != null && previous.config != current.config,
+          listener: (context, session) {
+            _onCameraConfig(session.config!);
+            context.read<CamerasCubit>().recordConfig(
+              widget.cameraId,
+              session.config!,
+            );
+          },
+        ),
+        BlocListener<CameraSessionCubit, CameraSessionState>(
+          listenWhen: (previous, current) =>
+              current.status != null && previous.status != current.status,
+          listener: (context, session) => context
+              .read<CamerasCubit>()
+              .recordStatus(widget.cameraId, session.status!),
+        ),
+        BlocListener<CameraSessionCubit, CameraSessionState>(
+          listenWhen: (previous, current) =>
+              previous.isConnected && !current.isConnected,
+          listener: (context, _) =>
+              context.read<CamerasCubit>().markOffline(widget.cameraId),
+        ),
+        BlocListener<CameraSessionCubit, CameraSessionState>(
+          // Only new detections, not the one read when connecting.
+          listenWhen: (previous, current) =>
+              current.liveEventCount != previous.liveEventCount,
+          listener: (context, session) =>
+              _showMessage(describeEvent(session.lastEvent!)),
+        ),
+      ],
+      child: PopScope(
+        canPop: !connected,
+        onPopInvokedWithResult: (didPop, _) {
+          if (!didPop) _onLeave();
+        },
+        child: Scaffold(
+          appBar: AppBar(
+            title: Text(widget.name, style: text.titleLarge),
+            actions: [
+              if (canAdd)
+                IconButton(
+                  key: const Key('add_camera_button'),
+                  icon: const Icon(Icons.bookmark_add_outlined),
+                  tooltip: 'Add to my cameras',
+                  onPressed: () => _addToCameras(session),
+                ),
+            ],
+          ),
+          body: ListView(
+            padding: const EdgeInsets.all(16),
+            children: [
+              ConnectionPanel(
+                session: session,
+                bluetoothProblem: bluetoothProblem,
+                wakeIntervalMinutes: _savedIsFromCamera
+                    ? _saved.wakeIntervalMinutes
+                    : null,
+                onConnect: () => context.read<CameraSessionCubit>().connect(),
+                onCancel: () => context.read<CameraSessionCubit>().cancel(),
+                onSleep: canCommand
+                    ? () => _command((session) => session.sleep())
+                    : null,
+              ),
+              const SizedBox(height: 16),
+              Text('Status', style: text.titleMedium),
+              const SizedBox(height: 4),
+              StatusSummary(status: session.status ?? camera?.status),
+              if (lastEvent != null) ...[
                 const SizedBox(height: 8),
                 Text(
-                  'AI Threshold: ${(_draft.aiThreshold * 100).toStringAsFixed(0)}%',
-                ),
-                Slider(
-                  key: const Key('ai_threshold_slider'),
-                  value: _draft.aiThreshold,
-                  min: 0.0,
-                  max: 1.0,
-                  divisions: 20,
-                  onChanged: canEdit
-                      ? (newValue) => setState(
-                          () => _draft = _draft.copyWith(aiThreshold: newValue),
-                        )
-                      : null,
-                ),
-                const SizedBox(height: 16),
-                Text(
-                  'PIR Threshold: ${_draft.pirThreshold.toStringAsFixed(2)} V',
-                ),
-                Slider(
-                  key: const Key('pir_threshold_slider'),
-                  value: _draft.pirThreshold,
-                  min: 0.0,
-                  max: 3.3,
-                  onChanged: canEdit
-                      ? (newValue) => setState(
-                          () =>
-                              _draft = _draft.copyWith(pirThreshold: newValue),
-                        )
-                      : null,
-                ),
-                const SizedBox(height: 16),
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
-                  children: [
-                    ElevatedButton(
-                      key: const Key('reset_button'),
-                      onPressed: hasChanges && canEdit ? _reset : null,
-                      child: const Text('Reset'),
-                    ),
-                    ElevatedButton(
-                      key: const Key('apply_button'),
-                      onPressed: hasChanges && canEdit ? _apply : null,
-                      child: Text(_applying ? 'Applying…' : 'Apply'),
-                    ),
-                    OutlinedButton(
-                      key: const Key('test_button'),
-                      // TODO: send BLE "hello" test command
-                      onPressed: _pinging ? null : _ping,
-                      child: const Text('Test'),
-                    ),
-                  ],
+                  'Last detection: ${describeEvent(lastEvent)}'
+                  '${lastEventTime == null ? '' : ' · ${formatDateTime(context, lastEventTime)}'}',
+                  key: const Key('last_event'),
                 ),
               ],
-            ),
+              const SizedBox(height: 24),
+              Text('Configuration', style: text.titleMedium),
+              if (!connected)
+                Text(
+                  _savedIsFromCamera
+                      ? 'Last read from the camera. Connect to apply changes.'
+                      : 'Default settings. Connect to read the camera’s own '
+                            'and apply changes.',
+                  style: text.bodySmall,
+                ),
+              const SizedBox(height: 8),
+              ConfigForm(
+                config: _draft,
+                enabled: !_applying,
+                onChanged: (config) => setState(() => _draft = config),
+              ),
+              const SizedBox(height: 16),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  ElevatedButton(
+                    key: const Key('reset_button'),
+                    onPressed: hasChanges && !_applying ? _reset : null,
+                    child: const Text('Reset'),
+                  ),
+                  ElevatedButton(
+                    key: const Key('apply_button'),
+                    // Only a connected camera can take the new configuration.
+                    onPressed: hasChanges && session.canCommand && !_applying
+                        ? _apply
+                        : null,
+                    child: Text(_applying ? 'Applying…' : 'Apply'),
+                  ),
+                  OutlinedButton(
+                    key: const Key('test_button'),
+                    onPressed: session.canCommand && !_pinging ? _ping : null,
+                    child: const Text('Test'),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 24),
+              Text('Device', style: text.titleMedium),
+              const SizedBox(height: 8),
+              if (session.detecting)
+                const Padding(
+                  key: Key('detecting'),
+                  padding: EdgeInsets.only(bottom: 8),
+                  child: Row(
+                    children: [
+                      SizedBox.square(
+                        dimension: 16,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      ),
+                      SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          'Detection running. The camera takes no other '
+                          'commands until it’s done.',
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  OutlinedButton(
+                    key: const Key('trigger_button'),
+                    onPressed: canCommand
+                        ? () => _command(
+                            (session) => session.trigger(),
+                            done:
+                                'Detection started, the result will show '
+                                'here',
+                          )
+                        : null,
+                    child: const Text('Test detection'),
+                  ),
+                  OutlinedButton(
+                    key: const Key('reboot_button'),
+                    onPressed: canCommand
+                        ? () => _command((session) => session.reboot())
+                        : null,
+                    child: const Text('Restart'),
+                  ),
+                ],
+              ),
+            ],
           ),
-        ],
+        ),
       ),
     );
   }

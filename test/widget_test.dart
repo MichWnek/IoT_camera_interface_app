@@ -1,18 +1,38 @@
 import 'package:camera_trap_app/app.dart';
-import 'package:camera_trap_app/data/fake/fake_camera_service.dart';
+import 'package:camera_trap_app/data/camera_repository.dart';
+import 'package:camera_trap_app/data/models/camera_trap.dart';
 import 'package:camera_trap_app/data/settings_repository.dart';
 import 'package:camera_trap_app/features/configuration/view/configuration_screen.dart';
 import 'package:camera_trap_app/features/dashboard/widgets/camera_card.dart';
+import 'package:camera_trap_app/features/nearby/view/nearby_devices_screen.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:camera_trap_app/data/fake/fake_camera_service.dart';
 
-CameraTrapApp testApp({bool fail = false}) => CameraTrapApp(
-  cameraService: FakeCameraService(delay: Duration.zero, fail: fail),
+import 'fakes/fake_ble_adapter.dart';
+
+class _FailingRepository extends InMemoryCameraRepository {
+  _FailingRepository() : super(FakeCameraService.sampleCameras());
+
+  bool fail = true;
+
+  @override
+  Future<List<CameraTrap>> loadCameras() async {
+    if (fail) throw Exception('load failed');
+    return super.loadCameras();
+  }
+}
+
+CameraTrapApp testApp({CameraRepository? repository}) => CameraTrapApp(
+  cameraService: FakeCameraService(delay: Duration.zero),
+  cameraRepository:
+      repository ?? InMemoryCameraRepository(FakeCameraService.sampleCameras()),
   settingsRepository: InMemorySettingsRepository(),
+  bleAdapter: FakeBleAdapter(),
 );
 
 void main() {
-  testWidgets('Dashboard shows a spinner, then the loaded cameras', (
+  testWidgets('Dashboard shows a spinner, then the saved cameras', (
     WidgetTester tester,
   ) async {
     await tester.pumpWidget(testApp());
@@ -29,127 +49,78 @@ void main() {
   testWidgets('Dashboard shows an error and Retry when loading fails', (
     WidgetTester tester,
   ) async {
-    await tester.pumpWidget(testApp(fail: true));
+    final repository = _FailingRepository();
+    await tester.pumpWidget(testApp(repository: repository));
     await tester.pumpAndSettle();
 
     expect(find.byType(CameraCard), findsNothing);
     expect(find.text("Couldn't load cameras"), findsOneWidget);
 
+    repository.fail = false;
     await tester.tap(find.text('Retry'));
-    await tester.pump();
-
-    // Retry starts a new load, so the spinner comes back.
-    expect(find.byType(CircularProgressIndicator), findsOneWidget);
-    await tester.pumpAndSettle();
-  });
-
-  testWidgets('Dashboard battery updates live', (WidgetTester tester) async {
-    await tester.pumpWidget(testApp());
-    await tester.pumpAndSettle();
-    expect(find.text('Battery: 67%'), findsOneWidget);
-
-    await tester.pump(const Duration(seconds: 2));
-
-    expect(find.text('Battery: 66%'), findsOneWidget);
-  });
-
-  testWidgets('Tapping a camera opens its live configuration, back returns', (
-    WidgetTester tester,
-  ) async {
-    await tester.pumpWidget(testApp());
     await tester.pumpAndSettle();
 
-    await tester.tap(find.text('Camera 1'));
-    await tester.pumpAndSettle();
-
-    expect(find.byType(ConfigurationScreen), findsOneWidget);
-    expect(find.text('Camera 1'), findsOneWidget);
-    expect(find.text('Battery: 67%'), findsOneWidget);
-
-    // The configuration screen follows the same live status.
-    await tester.pump(const Duration(seconds: 2));
-    expect(find.text('Battery: 66%'), findsOneWidget);
-
-    await tester.pageBack();
-    await tester.pumpAndSettle();
-
-    expect(find.byType(ConfigurationScreen), findsNothing);
     expect(find.byType(CameraCard), findsNWidgets(3));
   });
 
-  testWidgets('Tapping + lets the user add a new camera to the dashboard', (
+  testWidgets('Dashboard shows the last known status of sleeping cameras', (
     WidgetTester tester,
   ) async {
     await tester.pumpWidget(testApp());
     await tester.pumpAndSettle();
 
-    await tester.tap(find.byKey(const Key('add_camera_button')));
-    await tester.pumpAndSettle();
-
-    expect(find.text('Add camera'), findsOneWidget);
-
-    await tester.enterText(
-      find.byKey(const Key('camera_name_field')),
-      'North Clearing',
+    expect(find.text('Battery: 67%'), findsOneWidget);
+    expect(find.textContaining('Last seen'), findsNWidgets(2));
+    expect(
+      find.text('No status available, connect to device to retrieve status'),
+      findsOneWidget,
+      reason: 'Camera 3 never connected',
     );
-    await tester.enterText(
-      find.byKey(const Key('camera_mac_field')),
-      'aa:bb:cc:dd:ee:ff',
-    );
-    await tester.tap(find.byKey(const Key('confirm_add_camera_button')));
-    await tester.pumpAndSettle();
-
-    expect(find.text('Add camera'), findsNothing);
-    expect(find.text('North Clearing'), findsOneWidget);
-    expect(find.byType(CameraCard), findsNWidgets(4));
   });
 
-  testWidgets('Adding a camera with an existing MAC shows an inline error', (
-    WidgetTester tester,
-  ) async {
-    await tester.pumpWidget(testApp());
-    await tester.pumpAndSettle();
-
-    await tester.tap(find.byKey(const Key('add_camera_button')));
-    await tester.pumpAndSettle();
-
-    await tester.enterText(
-      find.byKey(const Key('camera_name_field')),
-      'Duplicate Camera',
-    );
-    await tester.enterText(
-      find.byKey(const Key('camera_mac_field')),
-      '00:11:22:33:44:01',
-    );
-    await tester.tap(find.byKey(const Key('confirm_add_camera_button')));
-    await tester.pumpAndSettle();
-
-    expect(find.text('This camera is already added'), findsOneWidget);
-    expect(find.text('Add camera'), findsOneWidget);
-  });
-
-  testWidgets('Applied configuration is restored when reopening the camera', (
-    WidgetTester tester,
-  ) async {
+  testWidgets('Tapping a camera connects to it; its status is kept after '
+      'leaving', (WidgetTester tester) async {
     await tester.pumpWidget(testApp());
     await tester.pumpAndSettle();
 
     await tester.tap(find.text('Camera 1'));
     await tester.pumpAndSettle();
+    expect(find.byType(ConfigurationScreen), findsOneWidget);
+    expect(find.text('Connected'), findsOneWidget);
 
-    tester
-        .widget<Slider>(find.byKey(const Key('ai_threshold_slider')))
-        .onChanged!(0.35);
-    await tester.pump();
-    await tester.tap(find.byKey(const Key('apply_button')));
-    await tester.pumpAndSettle();
+    await tester.pump(const Duration(seconds: 2));
+    expect(find.text('Battery: 66%'), findsOneWidget);
 
     await tester.pageBack();
     await tester.pumpAndSettle();
-
-    await tester.tap(find.text('Camera 1'));
+    await tester.tap(find.byKey(const Key('leave_awake_button')));
     await tester.pumpAndSettle();
 
-    expect(find.text('AI Threshold: 35%'), findsOneWidget);
+    expect(find.byType(ConfigurationScreen), findsNothing);
+    // The exact battery depends on how many 2 s ticks passed while the
+    // dialog was open; what matters is that it's newer than the saved 67%.
+    expect(find.text('Battery: 67%'), findsNothing, reason: 'status kept');
+    expect(
+      find.byIcon(Icons.bluetooth_connected),
+      findsNothing,
+      reason: 'no longer shown as connected',
+    );
+    expect(
+      find.textContaining('Last seen'),
+      findsNWidgets(2),
+      reason: 'Camera 1 now has a last seen time too',
+    );
+  });
+
+  testWidgets('+ opens the nearby camera search', (tester) async {
+    await tester.pumpWidget(testApp());
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byTooltip('Add camera'));
+    // Not pumpAndSettle: the scan's progress bar animates for minutes.
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500)); // page transition
+
+    expect(find.byType(NearbyDevicesScreen), findsOneWidget);
   });
 }

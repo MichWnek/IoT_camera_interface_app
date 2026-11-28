@@ -1,108 +1,130 @@
 import 'dart:async';
 
-import 'package:flutter_test/flutter_test.dart';
+import 'package:camera_trap_app/data/camera/camera_protocol.dart';
 import 'package:camera_trap_app/data/fake/fake_camera_service.dart';
 import 'package:camera_trap_app/data/models/camera_config.dart';
-import 'package:camera_trap_app/data/models/camera_trap.dart';
 import 'package:camera_trap_app/data/models/device_status.dart';
+import 'package:flutter_test/flutter_test.dart';
 
 void main() {
   const fastTick = Duration(milliseconds: 1);
 
-  test('Load cameras returns the sample cameras', () async {
-    final service = FakeCameraService(delay: Duration.zero);
-
-    final cameras = await service.loadCameras();
+  test('sample cameras have unique ids and only last known status', () {
+    final cameras = FakeCameraService.sampleCameras();
 
     expect(cameras.map((c) => c.name), ['Camera 1', 'Camera 2', 'Camera 3']);
+    expect(cameras.map((c) => c.id).toSet(), hasLength(3));
+    expect(cameras.every((c) => c.status?.isOnline != true), isTrue);
   });
 
-  test('Load cameras throws when the service fails', () async {
-    final service = FakeCameraService(fail: true, delay: Duration.zero);
+  test('search finds a camera, but not an unreachable one', () async {
+    final service = FakeCameraService(delay: Duration.zero, unreachable: {'b'});
 
-    await expectLater(service.loadCameras(), throwsA(isA<Exception>()));
+    expect(await service.search('a').toList(), hasLength(1));
+    expect(await service.search('b').toList(), isEmpty);
   });
 
-  test('Ping returns the round trip time', () async {
+  test('search fails when set to', () async {
+    final service = FakeCameraService(delay: Duration.zero, failSearch: true);
+
+    await expectLater(service.search('a').toList(), throwsException);
+  });
+
+  test('connect fails when set to', () async {
+    final service = FakeCameraService(delay: Duration.zero, failConnect: true);
+
+    await expectLater(service.connect('a'), throwsException);
+  });
+
+  test('a connection starts online, then loses 1% per tick', () async {
     final service = FakeCameraService(
+      delay: Duration.zero,
+      statusInterval: fastTick,
+      status: const DeviceStatus(batteryPercent: 67),
+    );
+    final connection = await service.connect('a');
+
+    expect(connection.lastStatus!.isOnline, isTrue);
+    final first3 = await connection.status.take(3).toList();
+    expect(first3.map((s) => s.batteryPercent), [66, 65, 64]);
+    await connection.close();
+  });
+
+  test('battery stops at 0% instead of going negative', () async {
+    final service = FakeCameraService(
+      delay: Duration.zero,
+      statusInterval: fastTick,
+      status: const DeviceStatus(batteryPercent: 1),
+    );
+    final connection = await service.connect('a');
+
+    final two = await connection.status.take(2).toList();
+    expect(two.map((s) => s.batteryPercent), [0, 0]);
+    await connection.close();
+  });
+
+  test('ping takes the ping delay', () async {
+    final service = FakeCameraService(
+      delay: Duration.zero,
       pingDelay: const Duration(milliseconds: 50),
     );
+    final connection = await service.connect('a');
 
-    final rtt = await service.ping('1');
-
-    expect(rtt, greaterThanOrEqualTo(const Duration(milliseconds: 50)));
+    expect(
+      await connection.ping(),
+      greaterThanOrEqualTo(const Duration(milliseconds: 50)),
+    );
+    await connection.close();
   });
 
-  test('Slow ping throws timeout exception', () async {
-    final service = FakeCameraService(pingDelay: const Duration(seconds: 2));
+  test('applyConfig stores the config, or is refused when set to', () async {
+    final config = CameraConfig.defaults.copyWith(recordSeconds: 30);
+    final ok = await FakeCameraService(delay: Duration.zero).connect('a');
+
+    expect(await ok.applyConfig(config), config);
+    expect(await ok.readConfig(), config);
+    await ok.close();
+
+    final refusing = await FakeCameraService(
+      delay: Duration.zero,
+      failApply: true,
+    ).connect('a');
+    await expectLater(
+      refusing.applyConfig(config),
+      throwsA(isA<CameraCommandException>()),
+    );
+    await refusing.close();
+  });
+
+  test('trigger reports a detection after the delay', () async {
+    final service = FakeCameraService(delay: const Duration(milliseconds: 1));
+    final connection = await service.connect('a');
+    final event = connection.events.first;
+
+    await connection.trigger();
+
+    expect((await event).isAnimal, isTrue);
+    expect(await connection.lastEvent(), await event);
+    await connection.close();
+  });
+
+  test('commands after closing fail', () async {
+    final connection = await FakeCameraService(delay: Duration.zero)
+        .connect('a');
+    await connection.close();
 
     await expectLater(
-      service.ping('1').timeout(const Duration(seconds: 1)),
-      throwsA(isA<TimeoutException>()),
+      connection.ping(),
+      throwsA(isA<CameraDisconnectedException>()),
     );
   });
 
-  test('watchStatus emits decreasing battery values', () async {
-    final service = FakeCameraService(statusInterval: fastTick);
+  test('loseConnection completes lost', () async {
+    final service = FakeCameraService(delay: Duration.zero);
+    await service.connect('a');
 
-    // Camera 1 starts at 67%.
-    final first3 = await service.watchStatus('1').take(3).toList();
+    unawaited(service.connections.last.loseConnection());
 
-    expect(first3.map((s) => s.batteryPercent), [66, 65, 64]);
-    expect(first3.every((s) => s.lastSeen != null), isTrue);
-  });
-
-  test('watchStatus stops at 0% instead of going negative', () async {
-    final service = FakeCameraService(
-      statusInterval: fastTick,
-      cameras: [
-        CameraTrap(
-          id: 'low',
-          name: 'Low battery',
-          bleMac: '00:00:00:00:00:01',
-          status: const DeviceStatus(
-            batteryPercent: 2,
-            sdFreeGb: 1,
-            isOnline: true,
-          ),
-        ),
-      ],
-    );
-
-    final all = await service.watchStatus('low').toList();
-
-    expect(all.map((s) => s.batteryPercent), [1, 0]);
-  });
-
-  test('watchStatus sends nothing for offline or never connected cameras', () {
-    final service = FakeCameraService(statusInterval: fastTick);
-
-    // Camera 2 is offline, camera 3 has never connected.
-    expect(service.watchStatus('2'), emitsDone);
-    expect(service.watchStatus('3'), emitsDone);
-  });
-
-  test('Each listener gets its own status, starting from the camera', () async {
-    final service = FakeCameraService(statusInterval: fastTick);
-
-    final a = await service.watchStatus('1').first;
-    final b = await service.watchStatus('1').first;
-
-    expect(a.batteryPercent, 66);
-    expect(b.batteryPercent, 66);
-  });
-
-  test('applyConfig completes, and throws when set to fail', () async {
-    const config = CameraConfig(aiThreshold: 0.3, pirThreshold: 1.0);
-
-    await FakeCameraService(delay: Duration.zero).applyConfig('1', config);
-
-    await expectLater(
-      FakeCameraService(
-        delay: Duration.zero,
-        failApply: true,
-      ).applyConfig('1', config),
-      throwsA(isA<Exception>()),
-    );
+    await expectLater(service.connections.last.lost, completes);
   });
 }

@@ -123,14 +123,15 @@ class CameraDatabaseRepository {
   Future<int> updateStatus(String id, DeviceStatus? status) =>
       _updateFields(id, _statusColumns(status));
 
-  /// Updates the last known [CameraConfig] (AI & PIR thresholds).
+  /// Updates the last known [CameraConfig].
   Future<int> updateLastConfig(
     String id,
     CameraConfig? config, {
     DateTime? updatedAt,
   }) => _updateFields(id, {
-    DatabaseSchema.colAiThreshold: config?.aiThreshold,
-    DatabaseSchema.colPirThreshold: config?.pirThreshold,
+    DatabaseSchema.colConfigJson: config == null
+        ? null
+        : jsonEncode(config.toJson()),
     DatabaseSchema.colConfigUpdatedAtMs: config == null
         ? null
         : (updatedAt ?? DateTime.now()).millisecondsSinceEpoch,

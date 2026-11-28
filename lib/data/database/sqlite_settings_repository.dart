@@ -21,9 +21,7 @@ class SqliteSettingsRepository implements SettingsRepository {
   Future<ThemePreference> loadThemePreference() async {
     final value = await getString(_themePreferenceKey);
     if (value == null) return ThemePreference.system;
-    return ThemePreference.values
-            .where((e) => e.name == value)
-            .firstOrNull ??
+    return ThemePreference.values.where((e) => e.name == value).firstOrNull ??
         ThemePreference.system;
   }
 
@@ -45,15 +43,11 @@ class SqliteSettingsRepository implements SettingsRepository {
   }
 
   Future<void> setString(String key, String value) async {
-    await _db.insert(
-      DatabaseSchema.settingsTable,
-      {
-        DatabaseSchema.colSettingKey: key,
-        DatabaseSchema.colSettingValue: value,
-        DatabaseSchema.colUpdatedAtMs: DateTime.now().millisecondsSinceEpoch,
-      },
-      conflictAlgorithm: ConflictAlgorithm.replace,
-    );
+    await _db.insert(DatabaseSchema.settingsTable, {
+      DatabaseSchema.colSettingKey: key,
+      DatabaseSchema.colSettingValue: value,
+      DatabaseSchema.colUpdatedAtMs: DateTime.now().millisecondsSinceEpoch,
+    }, conflictAlgorithm: ConflictAlgorithm.replace);
   }
 
   Future<int> remove(String key) => _db.delete(

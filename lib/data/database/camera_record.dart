@@ -145,8 +145,9 @@ class CameraRecord {
         ? null
         : (status!.isOnline ? 1 : 0),
     DatabaseSchema.colLastSeenMs: status?.lastSeen?.millisecondsSinceEpoch,
-    DatabaseSchema.colAiThreshold: lastConfig?.aiThreshold,
-    DatabaseSchema.colPirThreshold: lastConfig?.pirThreshold,
+    DatabaseSchema.colConfigJson: lastConfig == null
+        ? null
+        : jsonEncode(lastConfig!.toJson()),
     DatabaseSchema.colConfigUpdatedAtMs:
         configUpdatedAt?.millisecondsSinceEpoch,
     DatabaseSchema.colStatusLabel: statusLabel,
@@ -177,11 +178,9 @@ class CameraRecord {
           )
         : null;
 
-    final ai = (map[DatabaseSchema.colAiThreshold] as num?)?.toDouble();
-    final pir = (map[DatabaseSchema.colPirThreshold] as num?)?.toDouble();
-    final CameraConfig? lastConfig = ai != null && pir != null
-        ? CameraConfig(aiThreshold: ai, pirThreshold: pir)
-        : null;
+    final lastConfig = _decodeConfig(
+      map[DatabaseSchema.colConfigJson] as String?,
+    );
 
     final lat = (map[DatabaseSchema.colLatitude] as num?)?.toDouble();
     final lng = (map[DatabaseSchema.colLongitude] as num?)?.toDouble();
@@ -223,6 +222,19 @@ class CameraRecord {
         map[DatabaseSchema.colUpdatedAtMs] as int,
       ),
     );
+  }
+
+  /// The stored config is only a cache of what the camera reported; the
+  /// camera sends its real one on the next connection. So unreadable JSON
+  /// (e.g. saved before the firmware changed a range) is treated as "not
+  /// known yet" instead of breaking the whole camera list.
+  static CameraConfig? _decodeConfig(String? raw) {
+    if (raw == null) return null;
+    try {
+      return CameraConfig.fromJson(jsonDecode(raw) as Map<String, Object?>);
+    } on FormatException {
+      return null;
+    }
   }
 
   CameraRecord copyWith({

@@ -21,9 +21,8 @@ abstract final class DatabaseSchema {
   static const String colIsOnline = 'is_online';
   static const String colLastSeenMs = 'last_seen_ms';
 
-  // Last known CameraConfig fields (nullable until configured/read)
-  static const String colAiThreshold = 'ai_threshold';
-  static const String colPirThreshold = 'pir_threshold';
+  // Last known CameraConfig, as CameraConfig.toJson() (nullable until read)
+  static const String colConfigJson = 'config_json';
   static const String colConfigUpdatedAtMs = 'config_updated_at_ms';
 
   // Extensible status & future GPS / field-work metadata
@@ -42,7 +41,8 @@ abstract final class DatabaseSchema {
   static const String colSettingKey = 'key';
   static const String colSettingValue = 'value';
 
-  static const String createCamerasTableSql = '''
+  static const String createCamerasTableSql =
+      '''
 CREATE TABLE $camerasTable (
   $colId TEXT PRIMARY KEY,
   $colName TEXT NOT NULL,
@@ -51,8 +51,7 @@ CREATE TABLE $camerasTable (
   $colSdFreeGb REAL CHECK ($colSdFreeGb IS NULL OR $colSdFreeGb >= 0),
   $colIsOnline INTEGER CHECK ($colIsOnline IS NULL OR $colIsOnline IN (0, 1)),
   $colLastSeenMs INTEGER,
-  $colAiThreshold REAL CHECK ($colAiThreshold IS NULL OR ($colAiThreshold >= 0.0 AND $colAiThreshold <= 1.0)),
-  $colPirThreshold REAL CHECK ($colPirThreshold IS NULL OR ($colPirThreshold >= 0.0 AND $colPirThreshold <= 3.3)),
+  $colConfigJson TEXT,
   $colConfigUpdatedAtMs INTEGER,
   $colStatusLabel TEXT,
   $colLatitude REAL CHECK ($colLatitude IS NULL OR ($colLatitude >= -90.0 AND $colLatitude <= 90.0)),
@@ -65,7 +64,8 @@ CREATE TABLE $camerasTable (
 )
 ''';
 
-  static const String createSettingsTableSql = '''
+  static const String createSettingsTableSql =
+      '''
 CREATE TABLE $settingsTable (
   $colSettingKey TEXT PRIMARY KEY,
   $colSettingValue TEXT NOT NULL,

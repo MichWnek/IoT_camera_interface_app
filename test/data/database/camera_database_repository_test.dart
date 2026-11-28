@@ -8,8 +8,19 @@ import 'package:camera_trap_app/data/models/device_status.dart';
 import 'package:camera_trap_app/data/models/theme_preference.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
+import 'package:camera_trap_app/data/database/database_schema.dart';
 
 import 'dart:io';
+
+const customConfig = CameraConfig(
+  aiThreshold: 0.65,
+  framesToCheck: 5,
+  requiredHits: 2,
+  recordSeconds: 20,
+  cooldownSeconds: 30,
+  wakeIntervalMinutes: 15,
+  advertiseSeconds: 10,
+);
 
 void main() {
   sqfliteFfiInit();
@@ -47,7 +58,7 @@ void main() {
 
         final record = CameraRecord.fromCameraTrap(
           trap,
-          lastConfig: const CameraConfig(aiThreshold: 0.65, pirThreshold: 1.8),
+          lastConfig: customConfig,
           statusLabel: 'ok',
           location: const CameraLocation(latitude: 50.0647, longitude: 19.9450),
           notes: 'Na sośnie przy strumieniu',
@@ -59,10 +70,7 @@ void main() {
         final loaded = await cameraRepo.getById('cam-1');
         expect(loaded, isNotNull);
         expect(loaded!.toCameraTrap(), equals(trap));
-        expect(
-          loaded.lastConfig,
-          equals(const CameraConfig(aiThreshold: 0.65, pirThreshold: 1.8)),
-        );
+        expect(loaded.lastConfig, equals(customConfig));
         expect(loaded.statusLabel, equals('ok'));
         expect(loaded.location?.latitude, equals(50.0647));
         expect(loaded.location?.longitude, equals(19.9450));
@@ -264,7 +272,7 @@ void main() {
           sdFreeGb: 12.5,
           isOnline: true,
         ),
-        lastConfig: const CameraConfig(aiThreshold: 0.65, pirThreshold: 1.8),
+        lastConfig: customConfig,
         statusLabel: 'ok',
         location: const CameraLocation(latitude: 50.0647, longitude: 19.9450),
         notes: 'Testowy wpis',
@@ -280,5 +288,20 @@ void main() {
     print('Rekordy w cameras: ${saved.map((r) => r.toMap()).toList()}');
 
     await previewDb.close();
+  });
+
+  test('an unreadable stored config loads as unknown', () async {
+    await cameraRepo.saveCameraTrap(
+      CameraTrap(id: 'cam-1', name: 'North', bleMac: '00:11:22:33:44:01'),
+    );
+    // ai = 7 is out of range, as if saved before a firmware change.
+    await db.raw.update(DatabaseSchema.camerasTable, {
+      DatabaseSchema.colConfigJson: '{"ai": 7}',
+    });
+
+    final loaded = await cameraRepo.getById('cam-1');
+
+    expect(loaded, isNotNull);
+    expect(loaded!.lastConfig, isNull);
   });
 }

@@ -1,11 +1,14 @@
 import 'package:camera_trap_app/app.dart';
 import 'package:camera_trap_app/core/theme/app_theme.dart';
+import 'package:camera_trap_app/data/camera_repository.dart';
 import 'package:camera_trap_app/data/fake/fake_camera_service.dart';
 import 'package:camera_trap_app/data/models/theme_preference.dart';
 import 'package:camera_trap_app/data/settings_repository.dart';
 import 'package:camera_trap_app/features/settings/view/settings_screen.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+
+import '../../fakes/fake_ble_adapter.dart';
 
 Future<void> pumpApp(
   WidgetTester tester, {
@@ -14,7 +17,11 @@ Future<void> pumpApp(
   await tester.pumpWidget(
     CameraTrapApp(
       cameraService: FakeCameraService(delay: Duration.zero),
+      cameraRepository: InMemoryCameraRepository(
+        FakeCameraService.sampleCameras(),
+      ),
       settingsRepository: InMemorySettingsRepository(saved),
+      bleAdapter: FakeBleAdapter(),
     ),
   );
   await tester.pumpAndSettle();

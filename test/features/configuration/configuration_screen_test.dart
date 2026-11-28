@@ -1,64 +1,110 @@
+import 'package:camera_trap_app/data/ble/ble_types.dart';
+import 'package:camera_trap_app/data/camera_repository.dart';
 import 'package:camera_trap_app/data/camera_service.dart';
 import 'package:camera_trap_app/data/fake/fake_camera_service.dart';
 import 'package:camera_trap_app/data/models/camera_config.dart';
+import 'package:camera_trap_app/data/models/camera_event.dart';
 import 'package:camera_trap_app/features/configuration/view/configuration_screen.dart';
+import 'package:camera_trap_app/state/bluetooth_cubit.dart';
 import 'package:camera_trap_app/state/cameras_cubit.dart';
+import 'package:camera_trap_app/state/cameras_state.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-/// Shows the configuration screen with the providers the app normally gives
-/// it, and waits for the cameras to load.
-Future<void> pumpConfigurationScreen(
+import '../../fakes/fake_ble_adapter.dart';
+
+final _savedId = FakeCameraService.sampleCameras().first.id; // "Camera 1"
+
+/// The camera's own configuration, different from the defaults so a test
+/// can tell which one is on screen.
+final _cameraConfig = CameraConfig.defaults.copyWith(recordSeconds: 20);
+
+/// Shows the configuration screen with the providers the app gives it,
+/// opened from a launcher page so going back can be tested, and waits until
+/// it has connected (or failed to).
+Future<CamerasCubit> pumpConfigurationScreen(
   WidgetTester tester, {
   FakeCameraService? service,
-  String cameraId = '1',
+  FakeBleAdapter? adapter,
+  String? cameraId,
+  String name = 'Camera 1',
 }) async {
-  final cameraService = service ?? FakeCameraService(delay: Duration.zero);
+  // Tall enough that the whole screen is built: ListView only builds what
+  // is visible, and the buttons are at the bottom.
+  tester.view.physicalSize = const Size(800, 2400);
+  tester.view.devicePixelRatio = 1;
+  addTearDown(tester.view.reset);
+
+  final cameras = CamerasCubit(
+    InMemoryCameraRepository(FakeCameraService.sampleCameras()),
+  );
   await tester.pumpWidget(
     RepositoryProvider<CameraService>.value(
-      value: cameraService,
-      child: BlocProvider(
-        create: (_) => CamerasCubit(cameraService)..load(),
+      value:
+          service ??
+          FakeCameraService(delay: Duration.zero, config: _cameraConfig),
+      child: MultiBlocProvider(
+        providers: [
+          BlocProvider.value(value: cameras..load()),
+          BlocProvider(
+            create: (_) => BluetoothCubit(adapter ?? FakeBleAdapter()),
+          ),
+        ],
         child: MaterialApp(
-          home: ConfigurationScreen(
-            cameraId: cameraId,
-            initialConfig: const CameraConfig(
-              aiThreshold: 0.5,
-              pirThreshold: 1.65,
+          home: Builder(
+            builder: (context) => Scaffold(
+              body: ElevatedButton(
+                onPressed: () => Navigator.of(context).push(
+                  MaterialPageRoute<void>(
+                    builder: (_) => ConfigurationScreen(
+                      cameraId: cameraId ?? _savedId,
+                      name: name,
+                    ),
+                  ),
+                ),
+                child: const Text('open'),
+              ),
             ),
           ),
         ),
       ),
     ),
   );
-  // The cubit is created lazily during the first build, so loading only
-  // starts then; settle until the loaded cameras are on screen.
+  await tester.pump();
+  await tester.tap(find.text('open'));
   await tester.pumpAndSettle();
+  return cameras;
 }
 
 void main() {
   final applyButton = find.byKey(const Key('apply_button'));
   final resetButton = find.byKey(const Key('reset_button'));
   final testButton = find.byKey(const Key('test_button'));
+  final triggerButton = find.byKey(const Key('trigger_button'));
   final aiSlider = find.byKey(const Key('ai_threshold_slider'));
-  final pirSlider = find.byKey(const Key('pir_threshold_slider'));
+  final framesSlider = find.byKey(const Key('frames_slider'));
+  final hitsSlider = find.byKey(const Key('hits_slider'));
+  final phase = find.byKey(const Key('session_phase'));
 
-  testWidgets('ConfigurationScreen renders correctly', (
-    WidgetTester tester,
+  bool enabled(Finder button) =>
+      (button.evaluate().single.widget as ButtonStyleButton).enabled;
+
+  Text phaseText(WidgetTester tester) => tester.widget<Text>(phase);
+
+  testWidgets('connects, then shows live status and the camera\'s config', (
+    tester,
   ) async {
     await pumpConfigurationScreen(tester);
 
-    expect(find.text('Configuration'), findsOneWidget);
     expect(find.text('Camera 1'), findsOneWidget);
+    expect(phaseText(tester).data, 'Connected');
     expect(find.text('Battery: 67%'), findsOneWidget);
-    expect(find.text('AI Threshold: 50%'), findsOneWidget);
-    expect(find.text('PIR Threshold: 1.65 V'), findsOneWidget);
+    expect(find.text('Recording length: 20 s'), findsOneWidget);
+    expect(find.text('AI Threshold: 60%'), findsOneWidget);
   });
 
-  testWidgets('Status updates live while the screen is open', (
-    WidgetTester tester,
-  ) async {
+  testWidgets('status updates live while connected', (tester) async {
     await pumpConfigurationScreen(tester);
     expect(find.text('Battery: 67%'), findsOneWidget);
 
@@ -67,81 +113,92 @@ void main() {
     expect(find.text('Battery: 66%'), findsOneWidget);
   });
 
-  testWidgets('Explanation text appears for a camera that never connected', (
-    WidgetTester tester,
+  testWidgets('with Bluetooth off, says so and only connects once it is on', (
+    tester,
   ) async {
-    await pumpConfigurationScreen(tester, cameraId: '3');
+    final service = FakeCameraService(delay: Duration.zero);
+    final adapter = FakeBleAdapter(availability: BleAvailability.off);
+    await pumpConfigurationScreen(tester, service: service, adapter: adapter);
 
-    expect(
-      find.text('No status available, connect to device to retrieve status'),
-      findsOneWidget,
-    );
+    expect(find.text('Turn on Bluetooth'), findsOneWidget);
+    expect(service.connections, isEmpty);
+
+    adapter.changeAvailability(BleAvailability.ready);
+    await tester.pumpAndSettle();
+
+    expect(phaseText(tester).data, 'Connected');
+    expect(service.connections, hasLength(1));
   });
 
-  testWidgets('Apply & Reset start out disabled', (WidgetTester tester) async {
+  testWidgets('a camera that is asleep can be looked for again', (
+    tester,
+  ) async {
+    await pumpConfigurationScreen(
+      tester,
+      service: FakeCameraService(delay: Duration.zero, unreachable: {_savedId}),
+    );
+
+    expect(find.textContaining('Camera not found'), findsOneWidget);
+    expect(find.text('Try again'), findsOneWidget);
+  });
+
+  testWidgets('while not connected, shows the last known status and config', (
+    tester,
+  ) async {
+    await pumpConfigurationScreen(
+      tester,
+      service: FakeCameraService(delay: Duration.zero, unreachable: {_savedId}),
+    );
+
+    expect(find.text('Battery: 67%'), findsOneWidget);
+    expect(find.textContaining('Last seen'), findsOneWidget);
+    expect(find.textContaining('Last read from the camera'), findsOneWidget);
+  });
+
+  testWidgets('Apply & Reset start out disabled', (tester) async {
     await pumpConfigurationScreen(tester);
 
-    expect(tester.widget<ElevatedButton>(applyButton).enabled, isFalse);
-    expect(tester.widget<ElevatedButton>(resetButton).enabled, isFalse);
+    expect(enabled(applyButton), isFalse);
+    expect(enabled(resetButton), isFalse);
   });
 
   testWidgets('Apply & Reset become enabled after changing a slider', (
-    WidgetTester tester,
+    tester,
   ) async {
     await pumpConfigurationScreen(tester);
 
     await tester.drag(aiSlider, const Offset(50, 0));
     await tester.pumpAndSettle();
 
-    expect(tester.widget<ElevatedButton>(applyButton).enabled, isTrue);
-    expect(tester.widget<ElevatedButton>(resetButton).enabled, isTrue);
+    expect(enabled(applyButton), isTrue);
+    expect(enabled(resetButton), isTrue);
   });
 
-  testWidgets('Reset button resets sliders to initial values', (
-    WidgetTester tester,
+  testWidgets('while not connected, Apply stays disabled but Reset works', (
+    tester,
   ) async {
-    await pumpConfigurationScreen(tester);
-
-    await tester.drag(aiSlider, const Offset(50, 0));
-    await tester.pumpAndSettle();
-    await tester.tap(resetButton);
-    await tester.pumpAndSettle();
-
-    expect(find.text('AI Threshold: 50%'), findsOneWidget);
-    expect(find.text('PIR Threshold: 1.65 V'), findsOneWidget);
-    expect(tester.widget<ElevatedButton>(applyButton).enabled, isFalse);
-    expect(tester.widget<ElevatedButton>(resetButton).enabled, isFalse);
-  });
-
-  testWidgets('Reset returns to last applied change', (
-    WidgetTester tester,
-  ) async {
-    await pumpConfigurationScreen(tester);
+    await pumpConfigurationScreen(
+      tester,
+      service: FakeCameraService(delay: Duration.zero, unreachable: {_savedId}),
+    );
 
     tester.widget<Slider>(aiSlider).onChanged!(0.35);
-    tester.widget<Slider>(pirSlider).onChanged!(2.0);
     await tester.pump();
 
-    expect(tester.widget<ElevatedButton>(applyButton).enabled, isTrue);
-    await tester.tap(applyButton);
-    await tester.pumpAndSettle();
+    expect(enabled(applyButton), isFalse);
+    expect(enabled(resetButton), isTrue);
 
-    await tester.drag(aiSlider, const Offset(10, 0));
-    await tester.drag(pirSlider, const Offset(20, 0));
-    await tester.pumpAndSettle();
-
-    expect(tester.widget<ElevatedButton>(applyButton).enabled, isTrue);
     await tester.tap(resetButton);
-    await tester.pumpAndSettle();
+    await tester.pump();
 
-    expect(find.text('AI Threshold: 35%'), findsOneWidget);
-    expect(find.text('PIR Threshold: 2.00 V'), findsOneWidget);
+    expect(find.text('AI Threshold: 60%'), findsOneWidget);
+    expect(enabled(resetButton), isFalse);
   });
 
-  testWidgets('Apply sends the config and confirms it', (
-    WidgetTester tester,
+  testWidgets('Apply sends the config, confirms it and remembers it', (
+    tester,
   ) async {
-    await pumpConfigurationScreen(tester);
+    final cameras = await pumpConfigurationScreen(tester);
 
     tester.widget<Slider>(aiSlider).onChanged!(0.35);
     await tester.pump();
@@ -149,12 +206,18 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('Configuration applied'), findsOneWidget);
-    expect(tester.widget<ElevatedButton>(applyButton).enabled, isFalse);
-    expect(tester.widget<ElevatedButton>(resetButton).enabled, isFalse);
+    expect(enabled(applyButton), isFalse);
+    expect(enabled(resetButton), isFalse);
+    final saved = (cameras.state as CamerasLoaded).byId(_savedId)!;
+    expect(
+      saved.config!.aiThreshold,
+      closeTo(0.35, 0.001),
+      reason: 'kept as the last known config',
+    );
   });
 
-  testWidgets('A failed apply keeps the changes so the user can retry', (
-    WidgetTester tester,
+  testWidgets('A refused apply keeps the changes so the user can retry', (
+    tester,
   ) async {
     await pumpConfigurationScreen(
       tester,
@@ -166,13 +229,54 @@ void main() {
     await tester.tap(applyButton);
     await tester.pumpAndSettle();
 
-    expect(find.text('Could not apply configuration'), findsOneWidget);
+    expect(
+      find.text('The camera refused the configuration: refused'),
+      findsOneWidget,
+    );
     expect(find.text('AI Threshold: 35%'), findsOneWidget);
-    expect(tester.widget<ElevatedButton>(applyButton).enabled, isTrue);
+    expect(enabled(applyButton), isTrue);
   });
 
-  testWidgets('Test button shows the echo time and is disabled meanwhile', (
-    WidgetTester tester,
+  testWidgets('Reset returns to the last applied change', (tester) async {
+    await pumpConfigurationScreen(tester);
+
+    tester.widget<Slider>(aiSlider).onChanged!(0.35);
+    await tester.pump();
+    await tester.tap(applyButton);
+    await tester.pumpAndSettle();
+
+    tester.widget<Slider>(aiSlider).onChanged!(0.8);
+    await tester.pump();
+    await tester.tap(resetButton);
+    await tester.pumpAndSettle();
+
+    expect(find.text('AI Threshold: 35%'), findsOneWidget);
+  });
+
+  testWidgets('fewer frames also lowers the animal frames needed', (
+    tester,
+  ) async {
+    await pumpConfigurationScreen(
+      tester,
+      service: FakeCameraService(
+        delay: Duration.zero,
+        config: CameraConfig.defaults.copyWith(requiredHits: 3),
+      ),
+    );
+    expect(find.text('Animal frames needed: 3 of 3'), findsOneWidget);
+
+    tester.widget<Slider>(framesSlider).onChanged!(2);
+    await tester.pump();
+    expect(find.text('Animal frames needed: 2 of 2'), findsOneWidget);
+
+    tester.widget<Slider>(framesSlider).onChanged!(1);
+    await tester.pump();
+    expect(find.text('Animal frames needed: 1 of 1'), findsOneWidget);
+    expect(hitsSlider, findsNothing, reason: 'nothing to choose from 1 to 1');
+  });
+
+  testWidgets('Test shows the echo time and is disabled meanwhile', (
+    tester,
   ) async {
     await pumpConfigurationScreen(
       tester,
@@ -184,34 +288,174 @@ void main() {
 
     await tester.tap(testButton);
     await tester.pump();
-
-    expect(tester.widget<OutlinedButton>(testButton).enabled, isFalse);
+    expect(enabled(testButton), isFalse);
 
     await tester.pump(const Duration(milliseconds: 200));
     await tester.pump();
 
     expect(find.textContaining('Echo in'), findsOneWidget);
-    expect(tester.widget<OutlinedButton>(testButton).enabled, isTrue);
+    expect(enabled(testButton), isTrue);
   });
 
-  testWidgets('Test button reports no response when the ping times out', (
-    WidgetTester tester,
+  testWidgets('Test reports no response when the ping times out', (
+    tester,
   ) async {
     await pumpConfigurationScreen(
       tester,
       service: FakeCameraService(
         delay: Duration.zero,
-        pingDelay: const Duration(seconds: 2),
+        pingDelay: const Duration(seconds: 6),
       ),
     );
 
     await tester.tap(testButton);
-    await tester.pump(const Duration(seconds: 1));
+    await tester.pump(const Duration(seconds: 5));
     await tester.pump();
 
     expect(find.text('No response from camera'), findsOneWidget);
-
-    // Let the abandoned 2 s ping finish so no timer is left pending.
+    // Let the abandoned ping finish so no timer is left pending.
     await tester.pump(const Duration(seconds: 1));
+  });
+
+  testWidgets('Test detection disables commands until the result arrives', (
+    tester,
+  ) async {
+    await pumpConfigurationScreen(
+      tester,
+      service: FakeCameraService(
+        delay: const Duration(milliseconds: 300),
+        statusInterval: const Duration(hours: 1),
+      ),
+    );
+
+    await tester.tap(triggerButton);
+    await tester.pump();
+
+    expect(find.byKey(const Key('detecting')), findsOneWidget);
+    expect(enabled(triggerButton), isFalse);
+    expect(enabled(testButton), isFalse);
+
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.pump();
+
+    expect(find.byKey(const Key('detecting')), findsNothing);
+    expect(find.textContaining('Animal detected: fox (87%)'), findsWidgets);
+    expect(enabled(triggerButton), isTrue);
+  });
+
+  testWidgets('the last detection is read when connecting, without a '
+      'notification', (tester) async {
+    await pumpConfigurationScreen(
+      tester,
+      service: FakeCameraService(
+        delay: Duration.zero,
+        lastEvent: const CameraEvent(
+          id: 3,
+          isAnimal: false,
+          scorePercent: 30,
+          className: 'person',
+          hits: 0,
+          framesChecked: 3,
+          framesRecorded: 0,
+          duration: Duration(milliseconds: 500),
+        ),
+      ),
+    );
+
+    expect(
+      find.text(
+        'Last detection: Motion, but no animal: best guess person (30%)',
+      ),
+      findsOneWidget,
+    );
+    expect(find.byType(SnackBar), findsNothing);
+  });
+
+  testWidgets('a camera found nearby can be added to my cameras', (
+    tester,
+  ) async {
+    final cameras = await pumpConfigurationScreen(
+      tester,
+      cameraId: 'AA:BB:CC:00:00:09',
+      name: 'CT-0009',
+    );
+    final addButton = find.byKey(const Key('add_camera_button'));
+    expect(addButton, findsOneWidget);
+
+    await tester.tap(addButton);
+    await tester.pump();
+
+    expect(cameras.isSaved('AA:BB:CC:00:00:09'), isTrue);
+    expect(find.text('Added to your cameras'), findsOneWidget);
+    expect(addButton, findsNothing);
+  });
+
+  testWidgets('a saved camera has no add button', (tester) async {
+    await pumpConfigurationScreen(tester);
+
+    expect(find.byKey(const Key('add_camera_button')), findsNothing);
+  });
+
+  group('leaving', () {
+    testWidgets('while connected, offers to put the camera to sleep', (
+      tester,
+    ) async {
+      final service = FakeCameraService(delay: Duration.zero);
+      await pumpConfigurationScreen(tester, service: service);
+
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      expect(find.text('Put the camera to sleep?'), findsOneWidget);
+
+      await tester.tap(find.byKey(const Key('sleep_and_leave_button')));
+      await tester.pumpAndSettle();
+
+      expect(find.byType(ConfigurationScreen), findsNothing);
+      expect(service.connections.single.commands, ['SLEEP']);
+    });
+
+    testWidgets('"Leave awake" leaves without sleeping, but disconnects', (
+      tester,
+    ) async {
+      final service = FakeCameraService(delay: Duration.zero);
+      await pumpConfigurationScreen(tester, service: service);
+
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('leave_awake_button')));
+      await tester.pumpAndSettle();
+
+      expect(find.byType(ConfigurationScreen), findsNothing);
+      expect(service.connections.single.commands, isEmpty);
+      expect(service.connections.single.closed, isTrue);
+    });
+
+    testWidgets('dismissing the question stays on the screen', (tester) async {
+      await pumpConfigurationScreen(tester);
+
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      await tester.tapAt(const Offset(5, 5)); // outside the dialog
+      await tester.pumpAndSettle();
+
+      expect(find.byType(ConfigurationScreen), findsOneWidget);
+      expect(phaseText(tester).data, 'Connected');
+    });
+
+    testWidgets('while not connected, just leaves', (tester) async {
+      await pumpConfigurationScreen(
+        tester,
+        service: FakeCameraService(
+          delay: Duration.zero,
+          unreachable: {_savedId},
+        ),
+      );
+
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+
+      expect(find.text('Put the camera to sleep?'), findsNothing);
+      expect(find.byType(ConfigurationScreen), findsNothing);
+    });
   });
 }

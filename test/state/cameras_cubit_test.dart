@@ -1,7 +1,5 @@
-import 'dart:async';
-
 import 'package:bloc_test/bloc_test.dart';
-import 'package:camera_trap_app/data/camera_service.dart';
+import 'package:camera_trap_app/data/camera_repository.dart';
 import 'package:camera_trap_app/data/models/camera_config.dart';
 import 'package:camera_trap_app/data/models/camera_trap.dart';
 import 'package:camera_trap_app/data/models/device_status.dart';
@@ -9,61 +7,70 @@ import 'package:camera_trap_app/state/cameras_cubit.dart';
 import 'package:camera_trap_app/state/cameras_state.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-/// A service the test controls completely: it decides when loading fails
-/// and pushes status updates by hand.
-class _ControlledService implements CameraService {
-  _ControlledService(this.cameras);
+/// Records saves, and can fail on demand.
+class _Repository extends InMemoryCameraRepository {
+  _Repository(super.cameras);
 
-  final List<CameraTrap> cameras;
-  bool fail = false;
-  final Map<String, StreamController<DeviceStatus>> statusControllers = {};
+  bool failLoad = false;
+  bool failSave = false;
+  final saved = <CameraTrap>[];
 
   @override
   Future<List<CameraTrap>> loadCameras() async {
-    if (fail) throw Exception('load failed');
-    return cameras;
+    if (failLoad) throw Exception('load failed');
+    return super.loadCameras();
   }
 
   @override
-  Stream<DeviceStatus> watchStatus(String cameraId) =>
-      (statusControllers[cameraId] ??= StreamController.broadcast()).stream;
-
-  @override
-  Future<Duration> ping(String cameraId) async => Duration.zero;
-
-  @override
-  Future<void> applyConfig(String cameraId, CameraConfig config) async {}
+  Future<void> saveCamera(CameraTrap camera) async {
+    if (failSave) throw Exception('save failed');
+    saved.add(camera);
+    await super.saveCamera(camera);
+  }
 }
 
 void main() {
-  const statusA = DeviceStatus(batteryPercent: 50, sdFreeGb: 1, isOnline: true);
-  const statusB = DeviceStatus(batteryPercent: 49, sdFreeGb: 1, isOnline: true);
+  const online = DeviceStatus(batteryPercent: 50, isOnline: true);
+  const newer = DeviceStatus(batteryPercent: 49, isOnline: true);
 
-  late List<CameraTrap> cameras;
-  late _ControlledService service;
+  late CameraTrap one;
+  late CameraTrap two;
+  late _Repository repository;
 
   setUp(() {
-    cameras = [
-      CameraTrap(id: '1', name: 'One', bleMac: 'AA', status: statusA),
-      CameraTrap(id: '2', name: 'Two', bleMac: 'BB'),
-    ];
-    service = _ControlledService(cameras);
+    one = CameraTrap(id: '1', name: 'One', bleMac: 'AA', status: online);
+    two = CameraTrap(id: '2', name: 'Two', bleMac: 'BB');
+    repository = _Repository([one, two]);
   });
 
+  Future<CamerasCubit> loaded() async {
+    final cubit = CamerasCubit(repository);
+    await cubit.load();
+    return cubit;
+  }
+
+  CamerasLoaded stateOf(CamerasCubit cubit) => cubit.state as CamerasLoaded;
+
   test('starts in the loading state', () {
-    expect(CamerasCubit(service).state, const CamerasLoading());
+    expect(CamerasCubit(repository).state, const CamerasLoading());
   });
 
   blocTest<CamerasCubit, CamerasState>(
-    'load emits loading, then the cameras',
-    build: () => CamerasCubit(service),
+    'load emits loading, then the cameras, all marked offline',
+    build: () => CamerasCubit(repository),
     act: (cubit) => cubit.load(),
-    expect: () => [const CamerasLoading(), CamerasLoaded(cameras)],
+    expect: () => [
+      const CamerasLoading(),
+      CamerasLoaded([
+        one.copyWith(status: online.copyWith(isOnline: false)),
+        two,
+      ]),
+    ],
   );
 
   blocTest<CamerasCubit, CamerasState>(
-    'load emits an error when the service fails',
-    build: () => CamerasCubit(service..fail = true),
+    'load emits an error when the repository fails',
+    build: () => CamerasCubit(repository..failLoad = true),
     act: (cubit) => cubit.load(),
     expect: () => [
       const CamerasLoading(),
@@ -73,50 +80,81 @@ void main() {
 
   blocTest<CamerasCubit, CamerasState>(
     'retrying after an error loads the cameras',
-    build: () => CamerasCubit(service..fail = true),
+    build: () => CamerasCubit(repository..failLoad = true),
     act: (cubit) async {
       await cubit.load();
-      service.fail = false;
+      repository.failLoad = false;
       await cubit.load();
     },
-    skip: 2, // the first, failed attempt
-    expect: () => [const CamerasLoading(), CamerasLoaded(cameras)],
+    skip: 3, // loading, error, loading
+    expect: () => [isA<CamerasLoaded>()],
   );
 
-  test('a status update replaces only that camera\'s status', () async {
-    final cubit = CamerasCubit(service);
-    await cubit.load();
+  test('addCamera adds and saves a new camera', () async {
+    final cubit = await loaded();
+    final three = CameraTrap(id: '3', name: 'Three', bleMac: 'CC');
 
-    service.statusControllers['1']!.add(statusB);
-    await Future<void>.delayed(Duration.zero);
+    await cubit.addCamera(three);
 
-    final state = cubit.state as CamerasLoaded;
-    expect(state.byId('1')!.status, statusB);
-    expect(state.byId('2')!.status, isNull);
-    await cubit.close();
+    expect(stateOf(cubit).cameras.map((c) => c.id), ['1', '2', '3']);
+    expect(repository.saved, [three]);
+    expect(cubit.isSaved('3'), isTrue);
   });
 
-  test('closing the cubit stops listening for status updates', () async {
-    final cubit = CamerasCubit(service);
-    await cubit.load();
-    expect(service.statusControllers['1']!.hasListener, isTrue);
+  test('addCamera replaces a camera with the same id, in place', () async {
+    final cubit = await loaded();
 
-    await cubit.close();
+    await cubit.addCamera(one.copyWith(name: 'Renamed'));
 
-    expect(service.statusControllers['1']!.hasListener, isFalse);
+    expect(stateOf(cubit).cameras.map((c) => c.name), ['Renamed', 'Two']);
   });
 
-  test('loading again replaces the old status subscriptions', () async {
-    final cubit = CamerasCubit(service);
-    await cubit.load();
-    await cubit.load();
+  test('recordStatus updates only that camera, and saves it', () async {
+    final cubit = await loaded();
 
-    // Still exactly one listener per camera, not two.
-    service.statusControllers['1']!.add(statusB);
-    await Future<void>.delayed(Duration.zero);
-    expect((cubit.state as CamerasLoaded).byId('1')!.status, statusB);
+    await cubit.recordStatus('1', newer);
 
-    await cubit.close();
-    expect(service.statusControllers['1']!.hasListener, isFalse);
+    expect(stateOf(cubit).byId('1')!.status, newer);
+    expect(stateOf(cubit).byId('2')!.status, isNull);
+    expect(repository.saved.single.status, newer);
+  });
+
+  test('recordConfig keeps the configuration as last known', () async {
+    final cubit = await loaded();
+    final config = CameraConfig.defaults.copyWith(recordSeconds: 30);
+
+    await cubit.recordConfig('2', config);
+
+    expect(stateOf(cubit).byId('2')!.config, config);
+  });
+
+  test('cameras that are not saved are ignored', () async {
+    final cubit = await loaded();
+    final before = cubit.state;
+
+    await cubit.recordStatus('unknown', newer);
+
+    expect(cubit.state, before);
+    expect(repository.saved, isEmpty);
+  });
+
+  test('markOffline keeps the status as last known', () async {
+    final cubit = await loaded();
+    await cubit.recordStatus('1', newer);
+
+    await cubit.markOffline('1');
+
+    final status = stateOf(cubit).byId('1')!.status!;
+    expect(status.isOnline, isFalse);
+    expect(status.batteryPercent, 49);
+  });
+
+  test('a failed save still shows the change', () async {
+    final cubit = await loaded();
+    repository.failSave = true;
+
+    await cubit.recordStatus('1', newer);
+
+    expect(stateOf(cubit).byId('1')!.status, newer);
   });
 }

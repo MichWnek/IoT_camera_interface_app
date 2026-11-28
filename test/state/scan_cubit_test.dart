@@ -6,9 +6,8 @@ import 'package:flutter_test/flutter_test.dart';
 import '../fakes/fake_ble_adapter.dart';
 
 void main() {
-  const far = BleScanResult(id: 'A', name: 'CamTrap far', rssi: -90);
-  const near = BleScanResult(id: 'B', name: 'CamTrap near', rssi: -40);
-  const unnamed = BleScanResult(id: 'C', name: '', rssi: -50);
+  const far = BleScanResult(id: 'A', name: 'CT-0001', rssi: -90);
+  const near = BleScanResult(id: 'B', name: 'CT-0002', rssi: -40);
 
   late FakeBleAdapter adapter;
 
@@ -26,6 +25,14 @@ void main() {
       const ScanState(isScanning: true, results: [near, far]),
     ],
   );
+
+  test('scans only for the given services', () async {
+    final cubit = ScanCubit(adapter, withServices: const ['abcd']);
+    await cubit.start();
+
+    expect(adapter.lastScanServices, ['abcd']);
+    await cubit.close();
+  });
 
   blocTest<ScanCubit, ScanState>(
     'the scan ending stops the scanning state but keeps the results',
@@ -72,16 +79,5 @@ void main() {
     await cubit.close();
 
     expect(adapter.scanCancelled, isTrue);
-  });
-
-  test('unnamed devices are hidden unless asked for', () {
-    const state = ScanState(results: [near, unnamed, far]);
-
-    expect(state.visibleResults, [near, far]);
-    expect(state.copyWith(showUnnamed: true).visibleResults, [
-      near,
-      unnamed,
-      far,
-    ]);
   });
 }

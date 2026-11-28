@@ -1,20 +1,31 @@
 import 'package:camera_trap_app/data/ble/ble_adapter.dart';
 import 'package:camera_trap_app/data/ble/ble_types.dart';
-import 'package:camera_trap_app/features/nearby/view/device_screen.dart';
+import 'package:camera_trap_app/data/camera/camera_protocol.dart';
+import 'package:camera_trap_app/features/configuration/view/configuration_screen.dart';
+import 'package:camera_trap_app/features/shared/widgets/bluetooth_problem.dart';
 import 'package:camera_trap_app/state/bluetooth_cubit.dart';
+import 'package:camera_trap_app/state/cameras_cubit.dart';
 import 'package:camera_trap_app/state/scan_cubit.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 
-/// Lists Bluetooth devices in range, strongest signal first. Also guides the
-/// user through permissions and switching Bluetooth on.
+/// Lists camera traps in range, strongest signal first. Also guides the user
+/// through permissions and switching Bluetooth on.
 class NearbyDevicesScreen extends StatelessWidget {
   const NearbyDevicesScreen({super.key});
+
+  /// Long enough to catch a sleeping camera's periodic wake-up (every 5 min
+  /// by default).
+  static const scanDuration = Duration(minutes: 6);
 
   @override
   Widget build(BuildContext context) {
     return BlocProvider(
-      create: (context) => ScanCubit(context.read<BleAdapter>()),
+      create: (context) => ScanCubit(
+        context.read<BleAdapter>(),
+        scanDuration: scanDuration,
+        withServices: const [CameraProtocol.serviceUuid],
+      ),
       child: const _NearbyDevicesView(),
     );
   }
@@ -28,76 +39,43 @@ class _NearbyDevicesView extends StatefulWidget {
 }
 
 class _NearbyDevicesViewState extends State<_NearbyDevicesView> {
-  late final AppLifecycleListener _lifecycle;
-
   @override
   void initState() {
     super.initState();
-    // Coming back from the system settings may have changed permissions.
-    _lifecycle = AppLifecycleListener(
-      onResume: () => context.read<BluetoothCubit>().recheck(),
-    );
     if (context.read<BluetoothCubit>().state == BleAvailability.ready) {
       context.read<ScanCubit>().start();
     }
   }
 
   @override
-  void dispose() {
-    _lifecycle.dispose();
-    super.dispose();
-  }
-
-  @override
   Widget build(BuildContext context) {
     final text = Theme.of(context).textTheme;
 
-    return BlocListener<BluetoothCubit, BleAvailability>(
-      // Start scanning as soon as Bluetooth becomes usable.
-      listenWhen: (previous, current) =>
-          previous != BleAvailability.ready && current == BleAvailability.ready,
-      listener: (context, _) => context.read<ScanCubit>().start(),
-      child: Scaffold(
-        appBar: AppBar(title: Text('Nearby devices', style: text.titleLarge)),
-        body: BlocBuilder<BluetoothCubit, BleAvailability>(
-          builder: (context, availability) => switch (availability) {
-            BleAvailability.checking => const Center(
-              child: CircularProgressIndicator(),
-            ),
-            BleAvailability.unsupported => const _Message(
-              icon: Icons.bluetooth_disabled,
-              text: "This phone doesn't support Bluetooth Low Energy.",
-            ),
-            BleAvailability.permissionRequired => _Message(
-              icon: Icons.bluetooth,
-              text:
-                  'The app needs permission to use Bluetooth to find and '
-                  'connect to camera traps.',
-              actionLabel: 'Allow Bluetooth',
-              onAction: () =>
-                  context.read<BluetoothCubit>().requestPermissions(),
-            ),
-            BleAvailability.permissionPermanentlyDenied => _Message(
-              icon: Icons.bluetooth,
-              text:
-                  'Bluetooth permission was denied. Allow "Nearby devices" '
-                  'for this app in the system settings.',
-              actionLabel: 'Open settings',
-              onAction: () => context.read<BluetoothCubit>().openSettings(),
-            ),
-            BleAvailability.off => _Message(
-              icon: Icons.bluetooth_disabled,
-              text: context.read<BluetoothCubit>().canTurnOn
-                  ? 'Bluetooth is off.'
-                  : 'Bluetooth is off. Turn it on in Control Center or '
-                        'Settings.',
-              actionLabel: context.read<BluetoothCubit>().canTurnOn
-                  ? 'Turn on Bluetooth'
-                  : null,
-              onAction: () => context.read<BluetoothCubit>().turnOn(),
-            ),
-            BleAvailability.ready => const _ScanResults(),
-          },
+    return RecheckBluetoothOnResume(
+      child: BlocListener<BluetoothCubit, BleAvailability>(
+        // Start scanning as soon as Bluetooth becomes usable.
+        listenWhen: (previous, current) =>
+            previous != BleAvailability.ready &&
+            current == BleAvailability.ready,
+        listener: (context, _) => context.read<ScanCubit>().start(),
+        child: Scaffold(
+          appBar: AppBar(
+            title: Text('Nearby camera traps', style: text.titleLarge),
+          ),
+          body: BlocBuilder<BluetoothCubit, BleAvailability>(
+            builder: (context, availability) {
+              if (availability == BleAvailability.checking) {
+                return const Center(child: CircularProgressIndicator());
+              }
+              final problem = BluetoothProblem.of(
+                availability,
+                context.read<BluetoothCubit>(),
+              );
+              return problem == null
+                  ? const _ScanResults()
+                  : _Message(problem: problem);
+            },
+          ),
         ),
       ),
     );
@@ -105,33 +83,25 @@ class _NearbyDevicesViewState extends State<_NearbyDevicesView> {
 }
 
 class _Message extends StatelessWidget {
-  const _Message({
-    required this.icon,
-    required this.text,
-    this.actionLabel,
-    this.onAction,
-  });
+  const _Message({required this.problem});
 
-  final IconData icon;
-  final String text;
-  final String? actionLabel;
-  final VoidCallback? onAction;
+  final BluetoothProblem problem;
 
   @override
   Widget build(BuildContext context) {
-    final label = actionLabel;
+    final label = problem.actionLabel;
     return Center(
       child: Padding(
         padding: const EdgeInsets.all(24),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(icon, size: 48),
+            Icon(problem.icon, size: 48),
             const SizedBox(height: 16),
-            Text(text, textAlign: TextAlign.center),
+            Text(problem.text, textAlign: TextAlign.center),
             if (label != null) ...[
               const SizedBox(height: 16),
-              FilledButton(onPressed: onAction, child: Text(label)),
+              FilledButton(onPressed: problem.onAction, child: Text(label)),
             ],
           ],
         ),
@@ -143,15 +113,16 @@ class _Message extends StatelessWidget {
 class _ScanResults extends StatelessWidget {
   const _ScanResults();
 
+  static String displayName(BleScanResult device) =>
+      device.hasName ? device.name : 'Camera trap';
+
   void _open(BuildContext context, BleScanResult device) {
     // Android connects less reliably while a scan is running.
     context.read<ScanCubit>().stop();
     Navigator.of(context).push(
       MaterialPageRoute<void>(
-        builder: (_) => DeviceScreen(
-          deviceId: device.id,
-          name: device.hasName ? device.name : 'Unnamed device',
-        ),
+        builder: (_) =>
+            ConfigurationScreen(cameraId: device.id, name: displayName(device)),
       ),
     );
   }
@@ -160,7 +131,10 @@ class _ScanResults extends StatelessWidget {
   Widget build(BuildContext context) {
     final text = Theme.of(context).textTheme;
     final scan = context.watch<ScanCubit>().state;
-    final devices = scan.visibleResults;
+    // Rebuilds when a camera is added, to mark it as saved.
+    context.watch<CamerasCubit>();
+    final cameras = context.read<CamerasCubit>();
+    final devices = scan.results;
     final error = scan.error;
 
     return Column(
@@ -168,11 +142,17 @@ class _ScanResults extends StatelessWidget {
         if (scan.isScanning) const LinearProgressIndicator(),
         Padding(
           padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
-          child: Wrap(
-            spacing: 8,
-            runSpacing: 8,
-            crossAxisAlignment: WrapCrossAlignment.center,
+          child: Row(
             children: [
+              Expanded(
+                child: Text(
+                  'Cameras sleep to save battery. Wave in front of one’s '
+                  'motion sensor to wake it up, or keep this screen open: '
+                  'they also wake up every few minutes.',
+                  style: text.bodySmall,
+                ),
+              ),
+              const SizedBox(width: 8),
               OutlinedButton.icon(
                 key: const Key('scan_button'),
                 onPressed: scan.isScanning
@@ -180,12 +160,6 @@ class _ScanResults extends StatelessWidget {
                     : () => context.read<ScanCubit>().start(),
                 icon: Icon(scan.isScanning ? Icons.stop : Icons.refresh),
                 label: Text(scan.isScanning ? 'Stop' : 'Scan again'),
-              ),
-              FilterChip(
-                label: const Text('Show unnamed'),
-                selected: scan.showUnnamed,
-                onSelected: (show) =>
-                    context.read<ScanCubit>().setShowUnnamed(show),
               ),
             ],
           ),
@@ -202,8 +176,8 @@ class _ScanResults extends StatelessWidget {
                     padding: const EdgeInsets.all(24),
                     child: Text(
                       scan.isScanning
-                          ? 'Looking for devices…'
-                          : 'No devices found. On Android 11 and older, '
+                          ? 'Looking for camera traps…'
+                          : 'No camera traps found. On Android 11 and older, '
                                 'Location must also be switched on to scan.',
                       textAlign: TextAlign.center,
                     ),
@@ -213,12 +187,13 @@ class _ScanResults extends StatelessWidget {
                   itemCount: devices.length,
                   itemBuilder: (context, index) {
                     final device = devices[index];
+                    final saved = cameras.isSaved(device.id);
                     return ListTile(
                       leading: Icon(_signalIcon(device.rssi)),
-                      title: Text(
-                        device.hasName ? device.name : 'Unnamed device',
+                      title: Text(displayName(device)),
+                      subtitle: Text(
+                        saved ? '${device.id} · Saved' : device.id,
                       ),
-                      subtitle: Text(device.id),
                       trailing: Text('${device.rssi} dBm'),
                       onTap: () => _open(context, device),
                     );

@@ -1,20 +1,41 @@
 import 'package:camera_trap_app/data/ble/ble_adapter.dart';
 import 'package:camera_trap_app/data/ble/ble_types.dart';
-import 'package:camera_trap_app/features/nearby/view/device_screen.dart';
+import 'package:camera_trap_app/data/camera/camera_protocol.dart';
+import 'package:camera_trap_app/data/camera_repository.dart';
+import 'package:camera_trap_app/data/camera_service.dart';
+import 'package:camera_trap_app/data/fake/fake_camera_service.dart';
+import 'package:camera_trap_app/data/models/camera_trap.dart';
+import 'package:camera_trap_app/features/configuration/view/configuration_screen.dart';
 import 'package:camera_trap_app/features/nearby/view/nearby_devices_screen.dart';
 import 'package:camera_trap_app/state/bluetooth_cubit.dart';
+import 'package:camera_trap_app/state/cameras_cubit.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import '../../fakes/fake_ble_adapter.dart';
 
-Future<void> pumpNearby(WidgetTester tester, FakeBleAdapter adapter) async {
+Future<void> pumpNearby(
+  WidgetTester tester,
+  FakeBleAdapter adapter, {
+  List<CameraTrap> saved = const [],
+}) async {
   await tester.pumpWidget(
-    RepositoryProvider<BleAdapter>.value(
-      value: adapter,
-      child: BlocProvider(
-        create: (_) => BluetoothCubit(adapter),
+    MultiRepositoryProvider(
+      providers: [
+        RepositoryProvider<BleAdapter>.value(value: adapter),
+        RepositoryProvider<CameraService>.value(
+          value: FakeCameraService(delay: Duration.zero),
+        ),
+      ],
+      child: MultiBlocProvider(
+        providers: [
+          BlocProvider(create: (_) => BluetoothCubit(adapter)),
+          BlocProvider(
+            create: (_) =>
+                CamerasCubit(InMemoryCameraRepository(saved))..load(),
+          ),
+        ],
         child: const MaterialApp(home: NearbyDevicesScreen()),
       ),
     ),
@@ -23,8 +44,8 @@ Future<void> pumpNearby(WidgetTester tester, FakeBleAdapter adapter) async {
 }
 
 void main() {
-  const camTrap = BleScanResult(id: 'AA:BB', name: 'CamTrap-01', rssi: -55);
-  const phone = BleScanResult(id: 'CC:DD', name: '', rssi: -40);
+  const camera = BleScanResult(id: 'AA:BB', name: 'CT-AB01', rssi: -55);
+  const unnamed = BleScanResult(id: 'CC:DD', name: '', rssi: -70);
 
   testWidgets('Asks for permission when it is missing', (tester) async {
     final adapter = FakeBleAdapter(
@@ -75,23 +96,42 @@ void main() {
     expect(find.textContaining('Control Center'), findsOneWidget);
   });
 
-  testWidgets('Scans automatically once ready and lists named devices', (
+  testWidgets('Scans for camera traps only, for long enough to catch a '
+      'sleeping one', (tester) async {
+    final adapter = FakeBleAdapter();
+    await pumpNearby(tester, adapter);
+
+    expect(adapter.scanCalls, 1);
+    expect(adapter.lastScanServices, [CameraProtocol.serviceUuid]);
+    expect(find.textContaining('Wave in front'), findsOneWidget);
+  });
+
+  testWidgets('Lists cameras with their signal; unnamed ones too', (
     tester,
   ) async {
     final adapter = FakeBleAdapter();
     await pumpNearby(tester, adapter);
 
-    expect(adapter.scanCalls, 1);
-    adapter.scanController.add([camTrap, phone]);
+    adapter.scanController.add([camera, unnamed]);
     await tester.pump();
 
-    expect(find.text('CamTrap-01'), findsOneWidget);
+    expect(find.text('CT-AB01'), findsOneWidget);
     expect(find.text('-55 dBm'), findsOneWidget);
-    expect(find.text('Unnamed device'), findsNothing);
+    expect(find.text('Camera trap'), findsOneWidget, reason: 'unnamed');
+  });
 
-    await tester.tap(find.text('Show unnamed'));
+  testWidgets('Marks cameras that are already saved', (tester) async {
+    final adapter = FakeBleAdapter();
+    await pumpNearby(
+      tester,
+      adapter,
+      saved: [CameraTrap(id: 'AA:BB', name: 'Garden', bleMac: 'AA:BB')],
+    );
+
+    adapter.scanController.add([camera]);
     await tester.pump();
-    expect(find.text('Unnamed device'), findsOneWidget);
+
+    expect(find.text('AA:BB · Saved'), findsOneWidget);
   });
 
   testWidgets('Starts scanning when Bluetooth is switched on', (tester) async {
@@ -106,61 +146,17 @@ void main() {
     expect(adapter.scanCalls, 1);
   });
 
-  testWidgets('Tapping a device connects and lists its services', (
-    tester,
-  ) async {
-    final adapter =
-        FakeBleAdapter(
-            services: const [
-              BleServiceInfo(
-                uuid: '180f',
-                characteristics: [
-                  BleCharacteristicInfo(uuid: '2a19', canRead: true),
-                ],
-              ),
-            ],
-          )
-          ..readValues = {
-            '2a19': [0x64],
-          };
+  testWidgets('Tapping a camera stops the scan and opens it', (tester) async {
+    final adapter = FakeBleAdapter();
     await pumpNearby(tester, adapter);
-    adapter.scanController.add([camTrap]);
+    adapter.scanController.add([camera]);
     await tester.pump();
 
-    await tester.tap(find.text('CamTrap-01'));
+    await tester.tap(find.text('CT-AB01'));
     await tester.pumpAndSettle();
 
-    expect(find.byType(DeviceScreen), findsOneWidget);
     expect(adapter.scanCancelled, isTrue, reason: 'scan stops before connect');
-    expect(find.text('Connected'), findsOneWidget);
-    expect(find.text('Service 180f'), findsOneWidget);
-
-    await tester.tap(find.text('2a19'));
-    await tester.pumpAndSettle();
-    expect(find.text('Value: 0x64'), findsOneWidget);
-
-    // Leaving the device screen disconnects.
-    await tester.pageBack();
-    await tester.pumpAndSettle();
-    expect(adapter.disconnectCalls, 1);
-  });
-
-  testWidgets('A failed connection can be retried', (tester) async {
-    final adapter = FakeBleAdapter(connectFails: true);
-    await pumpNearby(tester, adapter);
-    adapter.scanController.add([camTrap]);
-    await tester.pump();
-
-    await tester.tap(find.text('CamTrap-01'));
-    await tester.pumpAndSettle();
-
-    expect(find.text('Could not connect to the device'), findsOneWidget);
-    expect(find.text('Connect'), findsOneWidget);
-
-    adapter.connectFails = false;
-    await tester.tap(find.text('Connect'));
-    await tester.pumpAndSettle();
-
+    expect(find.byType(ConfigurationScreen), findsOneWidget);
     expect(find.text('Connected'), findsOneWidget);
   });
 }

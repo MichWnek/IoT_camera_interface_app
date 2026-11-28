@@ -1,94 +1,244 @@
+import 'dart:async';
+
+import 'package:camera_trap_app/data/camera/camera_protocol.dart';
 import 'package:camera_trap_app/data/camera_service.dart';
 import 'package:camera_trap_app/data/models/camera_config.dart';
+import 'package:camera_trap_app/data/models/camera_event.dart';
 import 'package:camera_trap_app/data/models/camera_trap.dart';
 import 'package:camera_trap_app/data/models/device_status.dart';
 
-/// Simulated cameras for development and tests, until BLE is available.
+/// Simulated cameras for development and tests: no Bluetooth needed.
+///
+/// Run the app with `--dart-define=FAKE_CAMERAS=true` to use it.
 class FakeCameraService implements CameraService {
   FakeCameraService({
-    List<CameraTrap>? cameras,
     this.delay = const Duration(milliseconds: 1000),
     this.statusInterval = const Duration(seconds: 2),
     this.pingDelay = const Duration(milliseconds: 200),
-    this.fail = false,
+    this.failSearch = false,
+    this.failConnect = false,
     this.failApply = false,
-  }) : cameras = cameras ?? sampleCameras();
+    this.unreachable = const {},
+    this.lastEvent,
+    this.status = const DeviceStatus(batteryPercent: 67, sdFreeGb: 0.67),
+    this.config = CameraConfig.defaults,
+  });
 
-  final List<CameraTrap> cameras;
+  /// How long searching and connecting take.
   final Duration delay;
   final Duration statusInterval;
   final Duration pingDelay;
-  final bool fail;
+
+  /// [search] fails, as when Bluetooth is off.
+  final bool failSearch;
+  final bool failConnect;
   final bool failApply;
+
+  /// Cameras [search] never finds, as if asleep.
+  final Set<String> unreachable;
+
+  /// The detection a camera reports from before the connection.
+  final CameraEvent? lastEvent;
+
+  /// What a camera reports when connected; the battery then drops 1% per
+  /// [statusInterval].
+  final DeviceStatus status;
+  final CameraConfig config;
+
+  /// Every connection opened, newest last, so tests can drive them.
+  final connections = <FakeCameraConnection>[];
 
   static List<CameraTrap> sampleCameras() => [
     CameraTrap(
-      id: '1',
+      id: '00:11:22:33:44:01',
       name: 'Camera 1',
       bleMac: '00:11:22:33:44:01',
-      status: const DeviceStatus(
+      status: DeviceStatus(
         batteryPercent: 67,
         sdFreeGb: 0.67,
-        isOnline: true,
+        lastSeen: DateTime(2026, 11, 24, 18, 30),
+      ),
+      config: CameraConfig.defaults,
+    ),
+    CameraTrap(
+      id: '00:11:22:33:44:02',
+      name: 'Camera 2',
+      bleMac: '00:11:22:33:44:02',
+      status: DeviceStatus(
+        batteryPercent: 99,
+        sdFreeGb: 0.39,
+        lastSeen: DateTime(2026, 11, 20, 9, 5),
       ),
     ),
     CameraTrap(
-      id: '2',
-      name: 'Camera 2',
-      bleMac: '00:11:22:33:44:02',
-      status: const DeviceStatus(
-        batteryPercent: 99,
-        sdFreeGb: 0.39,
-        isOnline: false,
-      ),
+      id: '00:11:22:33:44:03',
+      name: 'Camera 3',
+      bleMac: '00:11:22:33:44:03',
     ),
-    CameraTrap(id: '3', name: 'Camera 3', bleMac: '00:11:22:33:44:03'),
   ];
 
   @override
-  Future<List<CameraTrap>> loadCameras() async {
-    await Future.delayed(delay);
-    if (fail) {
-      throw Exception('Could not load cameras');
-    }
-    return cameras;
+  Stream<void> search(
+    String cameraId, {
+    Duration timeout = const Duration(minutes: 6),
+  }) async* {
+    await Future<void>.delayed(delay);
+    if (failSearch) throw Exception('Bluetooth is off');
+    if (!unreachable.contains(cameraId)) yield null;
   }
 
-  /// Online cameras lose 1% battery per [statusInterval] until they reach 0.
-  /// Offline and never-connected cameras send nothing.
   @override
-  Stream<DeviceStatus> watchStatus(String cameraId) {
-    final start = cameras
-        .where((camera) => camera.id == cameraId)
-        .firstOrNull
-        ?.status;
-    if (start == null || !start.isOnline) {
-      return const Stream.empty();
-    }
+  Future<CameraConnection> connect(String cameraId) async {
+    await Future<void>.delayed(delay);
+    if (failConnect) throw Exception('connect failed');
+    final connection = FakeCameraConnection(this, cameraId);
+    connections.add(connection);
+    return connection;
+  }
+}
 
-    // Each listener gets its own copy, so cameras and listeners don't mix.
-    var status = start;
-    return Stream.periodic(statusInterval, (_) {
-      status = status.copyWith(
-        batteryPercent: status.batteryPercent - 1,
+class FakeCameraConnection implements CameraConnection {
+  FakeCameraConnection(this._service, this.cameraId)
+    : _config = _service.config,
+      _lastEvent = _service.lastEvent,
+      _lastStatus = _service.status.copyWith(
+        isOnline: true,
         lastSeen: DateTime.now(),
-      );
-      return status;
-    }).take(start.batteryPercent);
+      ) {
+    _ticker = Timer.periodic(_service.statusInterval, (_) => _tick());
+  }
+
+  final FakeCameraService _service;
+  @override
+  final String cameraId;
+
+  CameraConfig _config;
+  DeviceStatus _lastStatus;
+  CameraEvent? _lastEvent;
+  late final Timer _ticker;
+  Timer? _detection;
+  bool closed = false;
+
+  /// Commands that change the camera, in order, e.g. `SLEEP`.
+  final commands = <String>[];
+
+  final _status = StreamController<DeviceStatus>.broadcast();
+  final _events = StreamController<CameraEvent>.broadcast();
+  final _lost = Completer<void>();
+
+  @override
+  DeviceStatus? get lastStatus => _lastStatus;
+
+  @override
+  Stream<DeviceStatus> get status => _status.stream;
+
+  @override
+  Stream<CameraEvent> get events => _events.stream;
+
+  @override
+  Future<void> get lost => _lost.future;
+
+  void _tick() {
+    final battery = _lastStatus.batteryPercent;
+    _lastStatus = _lastStatus.copyWith(
+      batteryPercent: battery == null || battery == 0 ? battery : battery - 1,
+      lastSeen: DateTime.now(),
+    );
+    _status.add(_lastStatus);
+  }
+
+  /// Simulates the camera going out of range.
+  Future<void> loseConnection() async {
+    if (!_lost.isCompleted) _lost.complete();
+    await _stop();
+  }
+
+  /// Simulates a detection the camera reports by itself.
+  void detect(CameraEvent event) {
+    _lastEvent = event;
+    _events.add(event);
+  }
+
+  void _checkOpen() {
+    if (closed) throw const CameraDisconnectedException();
   }
 
   @override
-  Future<Duration> ping(String cameraId) async {
+  Future<Duration> ping() async {
+    _checkOpen();
     final stopwatch = Stopwatch()..start();
-    await Future.delayed(pingDelay);
+    await Future<void>.delayed(_service.pingDelay);
     return stopwatch.elapsed;
   }
 
   @override
-  Future<void> applyConfig(String cameraId, CameraConfig config) async {
-    await Future.delayed(delay);
-    if (failApply) {
-      throw Exception('Could not apply configuration');
+  Future<CameraConfig> readConfig() async {
+    _checkOpen();
+    return _config;
+  }
+
+  @override
+  Future<CameraConfig> applyConfig(CameraConfig config) async {
+    _checkOpen();
+    await Future<void>.delayed(_service.delay);
+    if (_service.failApply) {
+      throw const CameraCommandException(CameraCommand.setConfig, 'refused');
     }
+    return _config = config;
+  }
+
+  @override
+  Future<CameraEvent?> lastEvent() async {
+    _checkOpen();
+    return _lastEvent;
+  }
+
+  /// The detection result arrives after [FakeCameraService.delay].
+  @override
+  Future<void> trigger() async {
+    _checkOpen();
+    commands.add(CameraCommand.trigger);
+    _detection?.cancel();
+    _detection = Timer(_service.delay, () {
+      detect(
+        CameraEvent(
+          id: (_lastEvent?.id ?? 0) + 1,
+          isAnimal: true,
+          scorePercent: 87,
+          className: 'fox',
+          hits: 2,
+          framesChecked: 3,
+          framesRecorded: 40,
+          duration: const Duration(seconds: 10),
+          time: DateTime.now().toUtc(),
+        ),
+      );
+    });
+  }
+
+  @override
+  Future<void> sleep() async {
+    _checkOpen();
+    commands.add(CameraCommand.sleep);
+    await close();
+  }
+
+  @override
+  Future<void> reboot() async {
+    _checkOpen();
+    commands.add(CameraCommand.reboot);
+    await close();
+  }
+
+  @override
+  Future<void> close() => _stop();
+
+  Future<void> _stop() async {
+    if (closed) return;
+    closed = true;
+    _ticker.cancel();
+    _detection?.cancel();
+    await _status.close();
+    await _events.close();
   }
 }

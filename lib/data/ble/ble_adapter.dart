@@ -5,8 +5,7 @@ import 'package:camera_trap_app/data/ble/ble_types.dart';
 /// Screens and cubits only use this interface and the types in
 /// `ble_types.dart`, never the BLE plugin directly, so the plugin can be
 /// replaced and everything can be tested with a fake. The camera protocol
-/// (UUIDs, byte formats) will be built on top of [read], [write] and
-/// [subscribe] once the hardware team has defined it.
+/// (UUIDs, JSON messages) is built on top of it in `BleCameraService`.
 abstract interface class BleAdapter {
   /// Current availability, then every change (e.g. Bluetooth switched off).
   /// Listen again after asking for permission to re-check it.
@@ -27,8 +26,12 @@ abstract interface class BleAdapter {
   /// Scans for [timeout]. Each event is the full list found so far, with
   /// updated signal strength. Completes when the scan ends; cancelling the
   /// subscription stops the scan early.
+  ///
+  /// With [withServices], only devices advertising one of those service
+  /// UUIDs are reported; the phone filters them in hardware.
   Stream<List<BleScanResult>> scan({
     Duration timeout = const Duration(seconds: 15),
+    List<String> withServices = const [],
   });
 
   Future<void> connect(
@@ -58,8 +61,11 @@ abstract interface class BleAdapter {
     bool withoutResponse = false,
   });
 
-  /// Values the device notifies, for as long as the stream is listened to.
-  Stream<List<int>> subscribe(
+  /// Switches notifications on and completes once they are on, so whatever
+  /// the caller sends next can't get a reply that is missed. The stream has
+  /// the values the device notifies (buffered until listened to); cancelling
+  /// it switches notifications off.
+  Future<Stream<List<int>>> subscribe(
     String deviceId, {
     required String serviceUuid,
     required String characteristicUuid,

@@ -1,4 +1,3 @@
-import 'package:camera_trap_app/data/models/camera_config.dart';
 import 'package:camera_trap_app/data/models/camera_trap.dart';
 import 'package:camera_trap_app/features/configuration/view/configuration_screen.dart';
 import 'package:camera_trap_app/features/dashboard/widgets/camera_card.dart';
@@ -15,11 +14,15 @@ class DashboardScreen extends StatelessWidget {
   void _openConfiguration(BuildContext context, CameraTrap camera) {
     Navigator.of(context).push(
       MaterialPageRoute<void>(
-        builder: (_) => ConfigurationScreen(
-          cameraId: camera.id,
-          initialConfig: CameraConfig.defaults,
-        ),
+        builder: (_) =>
+            ConfigurationScreen(cameraId: camera.id, name: camera.name),
       ),
+    );
+  }
+
+  void _openNearby(BuildContext context) {
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(builder: (_) => const NearbyDevicesScreen()),
     );
   }
 
@@ -36,15 +39,6 @@ class DashboardScreen extends StatelessWidget {
       appBar: AppBar(
         title: Text('Camera Traps', style: text.titleLarge),
         actions: [
-          IconButton(
-            icon: const Icon(Icons.bluetooth_searching),
-            tooltip: 'Nearby devices',
-            onPressed: () => Navigator.of(context).push(
-              MaterialPageRoute<void>(
-                builder: (_) => const NearbyDevicesScreen(),
-              ),
-            ),
-          ),
           IconButton(
             icon: const Icon(Icons.settings),
             tooltip: 'Settings',
@@ -80,8 +74,10 @@ class DashboardScreen extends StatelessWidget {
           ),
         },
       ),
+      // Adding a camera starts with finding it nearby.
       floatingActionButton: FloatingActionButton(
-        onPressed: () {},
+        tooltip: 'Add camera',
+        onPressed: () => _openNearby(context),
         child: const Icon(Icons.add),
       ),
     );

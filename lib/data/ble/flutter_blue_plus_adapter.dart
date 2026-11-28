@@ -3,8 +3,34 @@ import 'dart:async';
 import 'package:camera_trap_app/data/ble/ble_adapter.dart';
 import 'package:camera_trap_app/data/ble/ble_types.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_blue_plus/flutter_blue_plus.dart';
 import 'package:permission_handler/permission_handler.dart' as ph;
+
+/// Runs [operation], retrying it briefly while Android reports the GATT
+/// stack as busy.
+///
+/// Android runs one GATT operation per device at a time, and on some phones
+/// it still reports "busy" (e.g. `ERROR_GATT_WRITE_REQUEST_BUSY`) for a
+/// moment after the previous operation's result arrived. Other errors are
+/// rethrown straight away.
+@visibleForTesting
+Future<T> retryIfBusy<T>(
+  Future<T> Function() operation, {
+  int attempts = 5,
+  Duration delay = const Duration(milliseconds: 50),
+}) async {
+  for (var attempt = 1; ; attempt++) {
+    try {
+      return await operation();
+    } on PlatformException catch (e) {
+      final busy = '${e.message}'.contains('BUSY');
+      if (!busy || attempt >= attempts) rethrow;
+      // Waits 50, 100, 150... ms: about half a second in the worst case.
+      await Future<void>.delayed(delay * attempt);
+    }
+  }
+}
 
 /// [BleAdapter] backed by the flutter_blue_plus plugin.
 ///
@@ -78,6 +104,7 @@ class FlutterBluePlusAdapter implements BleAdapter {
   @override
   Stream<List<BleScanResult>> scan({
     Duration timeout = const Duration(seconds: 15),
+    List<String> withServices = const [],
   }) {
     StreamSubscription<List<ScanResult>>? results;
     StreamSubscription<bool>? scanEnded;
@@ -92,6 +119,7 @@ class FlutterBluePlusAdapter implements BleAdapter {
         try {
           await FlutterBluePlus.startScan(
             timeout: timeout,
+            withServices: [for (final uuid in withServices) Guid(uuid)],
             // Keep re-reporting devices so signal strength stays current,
             // and drop devices that stop advertising.
             continuousUpdates: true,
@@ -128,13 +156,22 @@ class FlutterBluePlusAdapter implements BleAdapter {
     rssi: result.rssi,
   );
 
+  /// On Android this also asks for a larger MTU (the plugin's default, 512;
+  /// the camera allows 247). With the default 23, notifications are cut to
+  /// 20 bytes, much less than the camera's status JSON. iOS negotiates the
+  /// MTU itself.
+  ///
+  /// Stops a running scan first: Android connects less reliably while
+  /// scanning.
   @override
   Future<void> connect(
     String deviceId, {
     Duration timeout = const Duration(seconds: 15),
-  }) =>
-      BluetoothDevice.fromId(deviceId)
-          .connect(license: license, timeout: timeout);
+  }) async {
+    if (FlutterBluePlus.isScanningNow) await FlutterBluePlus.stopScan();
+    await BluetoothDevice.fromId(deviceId)
+        .connect(license: license, timeout: timeout);
+  }
 
   @override
   Future<void> disconnect(String deviceId) =>
@@ -205,7 +242,7 @@ class FlutterBluePlusAdapter implements BleAdapter {
       serviceUuid,
       characteristicUuid,
     );
-    return characteristic.read();
+    return retryIfBusy(characteristic.read);
   }
 
   @override
@@ -221,48 +258,54 @@ class FlutterBluePlusAdapter implements BleAdapter {
       serviceUuid,
       characteristicUuid,
     );
-    await characteristic.write(value, withoutResponse: withoutResponse);
+    // A value longer than one packet needs a "long write". The camera's
+    // commands fit after the MTU is raised, but SET_CONFIG comes close.
+    final payload = BluetoothDevice.fromId(deviceId).mtuNow - 3;
+    await retryIfBusy(
+      () => characteristic.write(
+        value,
+        withoutResponse: withoutResponse,
+        allowLongWrite: !withoutResponse && value.length > payload,
+      ),
+    );
   }
 
   @override
-  Stream<List<int>> subscribe(
+  Future<Stream<List<int>>> subscribe(
     String deviceId, {
     required String serviceUuid,
     required String characteristicUuid,
-  }) {
-    BluetoothCharacteristic? characteristic;
-    StreamSubscription<List<int>>? values;
-    late final StreamController<List<int>> controller;
-
-    controller = StreamController(
-      onListen: () async {
-        try {
-          characteristic = await _characteristic(
-            deviceId,
-            serviceUuid,
-            characteristicUuid,
-          );
-          values = characteristic!.onValueReceived.listen(
-            controller.add,
-            onError: controller.addError,
-          );
-          await characteristic!.setNotifyValue(true);
-        } catch (error, stackTrace) {
-          controller.addError(error, stackTrace);
-        }
-      },
-      onCancel: () async {
-        await values?.cancel();
-        final c = characteristic;
-        if (c != null && BluetoothDevice.fromId(deviceId).isConnected) {
-          try {
-            await c.setNotifyValue(false);
-          } catch (_) {
-            // The device may have gone away meanwhile; nothing to undo.
-          }
-        }
-      },
+  }) async {
+    final characteristic = await _characteristic(
+      deviceId,
+      serviceUuid,
+      characteristicUuid,
     );
+    // Single-subscription, so values arriving before the caller listens are
+    // buffered rather than dropped.
+    final controller = StreamController<List<int>>();
+    // Listen before switching notifications on, so the first value can't
+    // slip through in between.
+    final values = characteristic.onValueReceived.listen(
+      controller.add,
+      onError: controller.addError,
+    );
+    controller.onCancel = () async {
+      await values.cancel();
+      if (BluetoothDevice.fromId(deviceId).isConnected) {
+        try {
+          await characteristic.setNotifyValue(false);
+        } catch (_) {
+          // The device may have gone away meanwhile; nothing to undo.
+        }
+      }
+    };
+    try {
+      await retryIfBusy(() => characteristic.setNotifyValue(true));
+    } catch (_) {
+      await values.cancel();
+      rethrow;
+    }
     return controller.stream;
   }
 }

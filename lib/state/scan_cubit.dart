@@ -10,7 +10,6 @@ class ScanState {
   const ScanState({
     this.isScanning = false,
     this.results = const [],
-    this.showUnnamed = false,
     this.error,
   });
 
@@ -19,27 +18,15 @@ class ScanState {
   /// Everything found, strongest signal first.
   final List<BleScanResult> results;
 
-  /// Devices without a name are usually phones, headphones and the like.
-  final bool showUnnamed;
-
   final String? error;
-
-  List<BleScanResult> get visibleResults => showUnnamed
-      ? results
-      : [
-          for (final r in results)
-            if (r.hasName) r,
-        ];
 
   ScanState copyWith({
     bool? isScanning,
     List<BleScanResult>? results,
-    bool? showUnnamed,
     String? error,
   }) => ScanState(
     isScanning: isScanning ?? this.isScanning,
     results: results ?? this.results,
-    showUnnamed: showUnnamed ?? this.showUnnamed,
     error: error ?? this.error,
   );
 
@@ -48,28 +35,32 @@ class ScanState {
       other is ScanState &&
       other.isScanning == isScanning &&
       listEquals(other.results, results) &&
-      other.showUnnamed == showUnnamed &&
       other.error == error;
 
   @override
-  int get hashCode =>
-      Object.hash(isScanning, Object.hashAll(results), showUnnamed, error);
+  int get hashCode => Object.hash(isScanning, Object.hashAll(results), error);
 }
 
 class ScanCubit extends Cubit<ScanState> {
-  ScanCubit(this._adapter, {this.scanDuration = const Duration(seconds: 15)})
-    : super(const ScanState());
+  ScanCubit(
+    this._adapter, {
+    this.scanDuration = const Duration(seconds: 15),
+    this.withServices = const [],
+  }) : super(const ScanState());
 
   final BleAdapter _adapter;
   final Duration scanDuration;
+
+  /// Only devices advertising one of these service UUIDs are listed.
+  final List<String> withServices;
   StreamSubscription<List<BleScanResult>>? _scan;
 
   Future<void> start() async {
     await _scan?.cancel();
-    emit(ScanState(isScanning: true, showUnnamed: state.showUnnamed));
+    emit(const ScanState(isScanning: true));
 
     _scan = _adapter
-        .scan(timeout: scanDuration)
+        .scan(timeout: scanDuration, withServices: withServices)
         .listen(
           (results) => emit(
             state.copyWith(
@@ -79,7 +70,6 @@ class ScanCubit extends Cubit<ScanState> {
           onError: (Object _) => emit(
             ScanState(
               results: state.results,
-              showUnnamed: state.showUnnamed,
               error: 'Scan failed. Check that Bluetooth is on.',
             ),
           ),
@@ -96,8 +86,6 @@ class ScanCubit extends Cubit<ScanState> {
     if (!isClosed) emit(state.copyWith(isScanning: false));
     await scan?.cancel();
   }
-
-  void setShowUnnamed(bool show) => emit(state.copyWith(showUnnamed: show));
 
   @override
   Future<void> close() async {

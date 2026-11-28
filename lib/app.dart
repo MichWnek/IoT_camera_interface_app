@@ -1,4 +1,5 @@
 import 'package:camera_trap_app/data/ble/ble_adapter.dart';
+import 'package:camera_trap_app/data/camera_repository.dart';
 import 'package:camera_trap_app/data/camera_service.dart';
 import 'package:camera_trap_app/data/models/theme_preference.dart';
 import 'package:camera_trap_app/data/settings_repository.dart';
@@ -14,11 +15,13 @@ class CameraTrapApp extends StatelessWidget {
   const CameraTrapApp({
     super.key,
     required this.cameraService,
+    required this.cameraRepository,
     required this.settingsRepository,
     required this.bleAdapter,
   });
 
   final CameraService cameraService;
+  final CameraRepository cameraRepository;
   final SettingsRepository settingsRepository;
   final BleAdapter bleAdapter;
 
@@ -41,7 +44,7 @@ class CameraTrapApp extends StatelessWidget {
       ],
       child: MultiBlocProvider(
         providers: [
-          BlocProvider(create: (_) => CamerasCubit(cameraService)..load()),
+          BlocProvider(create: (_) => CamerasCubit(cameraRepository)..load()),
           BlocProvider(
             create: (_) => SettingsCubit(settingsRepository)..load(),
           ),

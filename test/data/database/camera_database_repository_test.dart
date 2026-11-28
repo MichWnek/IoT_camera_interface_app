@@ -210,6 +210,45 @@ void main() {
       expect(all.map((r) => r.id), ['cam-1']);
     });
 
+    test('an unreadable stored config loads as unknown', () async {
+      await cameraRepo.saveCameraTrap(
+        CameraTrap(id: 'cam-1', name: 'North', bleMac: '00:11:22:33:44:01'),
+      );
+      // ai = 7 is out of range, as if saved before a firmware change.
+      await db.raw.update(DatabaseSchema.camerasTable, {
+        DatabaseSchema.colConfigJson: '{"ai": 7}',
+      });
+
+      final loaded = await cameraRepo.getById('cam-1');
+
+      expect(loaded, isNotNull);
+      expect(loaded!.lastConfig, isNull);
+    });
+
+    test(
+      'a status with unknown battery and SD space survives a reload',
+      () async {
+        // Battery and SD space null, as the firmware's -1 is parsed.
+        final status = DeviceStatus(
+          lastSeen: DateTime.fromMillisecondsSinceEpoch(1764000000000),
+          errors: const {DeviceError.sdCard, DeviceError.pirStuck},
+          eventCount: 7,
+        );
+        await cameraRepo.saveCameraTrap(
+          CameraTrap(
+            id: 'cam-1',
+            name: 'North',
+            bleMac: '00:11:22:33:44:01',
+            status: status,
+          ),
+        );
+
+        final loaded = await cameraRepo.getById('cam-1');
+
+        expect(loaded!.status, equals(status));
+      },
+    );
+
     test('upsertAll saves nothing if one record has a duplicate MAC', () async {
       await expectLater(
         cameraRepo.upsertAll([
@@ -255,6 +294,10 @@ void main() {
   test('generates preview.db file on disk for inspection', () async {
     final dbPath =
         '${Directory.current.path}${Platform.pathSeparator}preview.db';
+    // Always start from the current schema: an existing file keeps the
+    // tables it was created with, since onCreate only runs for a new file.
+    final file = File(dbPath);
+    if (file.existsSync()) file.deleteSync();
     final previewDb = await AppDatabase.open(
       customPath: dbPath,
       factory: databaseFactoryFfi,
@@ -288,20 +331,5 @@ void main() {
     print('Rekordy w cameras: ${saved.map((r) => r.toMap()).toList()}');
 
     await previewDb.close();
-  });
-
-  test('an unreadable stored config loads as unknown', () async {
-    await cameraRepo.saveCameraTrap(
-      CameraTrap(id: 'cam-1', name: 'North', bleMac: '00:11:22:33:44:01'),
-    );
-    // ai = 7 is out of range, as if saved before a firmware change.
-    await db.raw.update(DatabaseSchema.camerasTable, {
-      DatabaseSchema.colConfigJson: '{"ai": 7}',
-    });
-
-    final loaded = await cameraRepo.getById('cam-1');
-
-    expect(loaded, isNotNull);
-    expect(loaded!.lastConfig, isNull);
   });
 }

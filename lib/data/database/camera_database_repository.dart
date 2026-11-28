@@ -104,7 +104,7 @@ class CameraDatabaseRepository {
       updateValues: {
         DatabaseSchema.colName: trap.name,
         DatabaseSchema.colBleMac: CameraRecord.normalizeBleMac(trap.bleMac),
-        ..._statusColumns(trap.status),
+        ...CameraRecord.statusColumns(trap.status),
         DatabaseSchema.colUpdatedAtMs: now.millisecondsSinceEpoch,
       },
       insertValues: CameraRecord.fromCameraTrap(
@@ -121,7 +121,7 @@ class CameraDatabaseRepository {
   /// Updates the last known [DeviceStatus] (battery, SD space, online state).
   /// Pass `null` to clear the stored status.
   Future<int> updateStatus(String id, DeviceStatus? status) =>
-      _updateFields(id, _statusColumns(status));
+      _updateFields(id, CameraRecord.statusColumns(status));
 
   /// Updates the last known [CameraConfig].
   Future<int> updateLastConfig(
@@ -217,15 +217,6 @@ class CameraDatabaseRepository {
       rethrow;
     }
   }
-
-  static Map<String, Object?> _statusColumns(DeviceStatus? status) => {
-    DatabaseSchema.colBatteryPercent: status?.batteryPercent,
-    DatabaseSchema.colSdFreeGb: status?.sdFreeGb,
-    DatabaseSchema.colIsOnline: status == null
-        ? null
-        : (status.isOnline ? 1 : 0),
-    DatabaseSchema.colLastSeenMs: status?.lastSeen?.millisecondsSinceEpoch,
-  };
 
   Future<int> _updateFields(String id, Map<String, Object?> values) {
     final payload = <String, Object?>{

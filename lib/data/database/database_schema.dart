@@ -20,6 +20,8 @@ abstract final class DatabaseSchema {
   static const String colSdFreeGb = 'sd_free_gb';
   static const String colIsOnline = 'is_online';
   static const String colLastSeenMs = 'last_seen_ms';
+  static const String colErrorMask = 'error_mask';
+  static const String colEventCount = 'event_count';
 
   // Last known CameraConfig, as CameraConfig.toJson() (nullable until read)
   static const String colConfigJson = 'config_json';
@@ -51,6 +53,8 @@ CREATE TABLE $camerasTable (
   $colSdFreeGb REAL CHECK ($colSdFreeGb IS NULL OR $colSdFreeGb >= 0),
   $colIsOnline INTEGER CHECK ($colIsOnline IS NULL OR $colIsOnline IN (0, 1)),
   $colLastSeenMs INTEGER,
+  $colErrorMask INTEGER CHECK ($colErrorMask IS NULL OR $colErrorMask >= 0),
+  $colEventCount INTEGER CHECK ($colEventCount IS NULL OR $colEventCount >= 0),
   $colConfigJson TEXT,
   $colConfigUpdatedAtMs INTEGER,
   $colStatusLabel TEXT,

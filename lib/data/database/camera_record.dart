@@ -135,16 +135,28 @@ class CameraRecord {
   CameraTrap toCameraTrap() =>
       CameraTrap(id: id, name: name, bleMac: bleMac, status: status);
 
+  /// The `cameras` columns that hold the last known [DeviceStatus], all null
+  /// when there is none. The only place a status is turned into columns:
+  /// [toMap] and the repository's targeted updates both use it.
+  static Map<String, Object?> statusColumns(DeviceStatus? status) => {
+    DatabaseSchema.colIsOnline: status == null
+        ? null
+        : (status.isOnline ? 1 : 0),
+    DatabaseSchema.colLastSeenMs: status?.lastSeen?.millisecondsSinceEpoch,
+    DatabaseSchema.colBatteryPercent: status?.batteryPercent,
+    DatabaseSchema.colSdFreeGb: status?.sdFreeGb,
+    DatabaseSchema.colErrorMask: status?.errors.fold<int>(
+      0,
+      (mask, error) => mask | error.bit,
+    ),
+    DatabaseSchema.colEventCount: status?.eventCount,
+  };
+
   Map<String, Object?> toMap() => {
     DatabaseSchema.colId: id,
     DatabaseSchema.colName: name,
     DatabaseSchema.colBleMac: bleMac,
-    DatabaseSchema.colBatteryPercent: status?.batteryPercent,
-    DatabaseSchema.colSdFreeGb: status?.sdFreeGb,
-    DatabaseSchema.colIsOnline: status == null
-        ? null
-        : (status!.isOnline ? 1 : 0),
-    DatabaseSchema.colLastSeenMs: status?.lastSeen?.millisecondsSinceEpoch,
+    ...statusColumns(status),
     DatabaseSchema.colConfigJson: lastConfig == null
         ? null
         : jsonEncode(lastConfig!.toJson()),
@@ -162,21 +174,24 @@ class CameraRecord {
   };
 
   factory CameraRecord.fromMap(Map<String, Object?> map) {
-    final battery = map[DatabaseSchema.colBatteryPercent] as int?;
-    final sdFree = (map[DatabaseSchema.colSdFreeGb] as num?)?.toDouble();
+    // is_online is written whenever a status was saved, also when battery and
+    // SD space are unknown (null), which they usually are.
     final isOnlineInt = map[DatabaseSchema.colIsOnline] as int?;
     final lastSeenMs = map[DatabaseSchema.colLastSeenMs] as int?;
-
-    final DeviceStatus? status = battery != null && sdFree != null
-        ? DeviceStatus(
-            batteryPercent: battery,
-            sdFreeGb: sdFree,
+    final DeviceStatus? status = isOnlineInt == null
+        ? null
+        : DeviceStatus(
             isOnline: isOnlineInt == 1,
-            lastSeen: lastSeenMs != null
-                ? DateTime.fromMillisecondsSinceEpoch(lastSeenMs)
-                : null,
-          )
-        : null;
+            lastSeen: lastSeenMs == null
+                ? null
+                : DateTime.fromMillisecondsSinceEpoch(lastSeenMs),
+            batteryPercent: map[DatabaseSchema.colBatteryPercent] as int?,
+            sdFreeGb: (map[DatabaseSchema.colSdFreeGb] as num?)?.toDouble(),
+            errors: DeviceError.fromMask(
+              map[DatabaseSchema.colErrorMask] as int? ?? 0,
+            ),
+            eventCount: map[DatabaseSchema.colEventCount] as int? ?? 0,
+          );
 
     final lastConfig = _decodeConfig(
       map[DatabaseSchema.colConfigJson] as String?,

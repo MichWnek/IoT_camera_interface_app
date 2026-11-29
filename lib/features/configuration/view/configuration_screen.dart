@@ -9,6 +9,8 @@ import 'package:camera_trap_app/data/models/camera_trap.dart';
 import 'package:camera_trap_app/features/configuration/widgets/config_panel.dart';
 import 'package:camera_trap_app/features/configuration/widgets/connection_panel.dart';
 import 'package:camera_trap_app/features/live_view/widgets/live_view_panel.dart';
+import 'package:camera_trap_app/features/navigation/store_location_flow.dart';
+import 'package:camera_trap_app/features/navigation/widgets/location_panel.dart';
 import 'package:camera_trap_app/features/shared/widgets/bluetooth_problem.dart';
 import 'package:camera_trap_app/features/shared/widgets/status_summary.dart';
 import 'package:camera_trap_app/state/bluetooth_cubit.dart';
@@ -77,6 +79,7 @@ class _ConfigurationViewState extends State<_ConfigurationView> {
   bool _pinging = false;
   bool _applying = false;
   bool _sendingCommand = false;
+  bool _storingLocation = false;
 
   /// Kept for [dispose], where the context can no longer be used.
   late final CamerasCubit _cameras;
@@ -165,10 +168,10 @@ class _ConfigurationViewState extends State<_ConfigurationView> {
     });
   }
 
-  void _showMessage(String message) {
+  void _showMessage(String message, {SnackBarAction? action}) {
     ScaffoldMessenger.of(context)
       ..hideCurrentSnackBar()
-      ..showSnackBar(SnackBar(content: Text(message)));
+      ..showSnackBar(SnackBar(content: Text(message), action: action));
   }
 
   static String _failure(Object error) => switch (error) {
@@ -239,6 +242,19 @@ class _ConfigurationViewState extends State<_ConfigurationView> {
     _showMessage(message);
   }
 
+  Future<void> _storeLocation() async {
+    setState(() => _storingLocation = true);
+    try {
+      await storeCameraLocation(
+        context,
+        cameraId: widget.cameraId,
+        name: widget.name,
+      );
+    } finally {
+      if (mounted) setState(() => _storingLocation = false);
+    }
+  }
+
   void _addToCameras(CameraSessionState session) {
     context.read<CamerasCubit>().addCamera(
       CameraTrap(
@@ -249,7 +265,13 @@ class _ConfigurationViewState extends State<_ConfigurationView> {
         config: session.config,
       ),
     );
-    _showMessage('Added to your cameras');
+    _showMessage(
+      'Added to your cameras',
+      // Right after adding is the natural moment: the user is at the camera.
+      action: session.isConnected
+          ? SnackBarAction(label: 'Store location', onPressed: _storeLocation)
+          : null,
+    );
   }
 
   @override
@@ -364,6 +386,14 @@ class _ConfigurationViewState extends State<_ConfigurationView> {
                 onSleep: canCommand
                     ? () => _command((session) => session.sleep())
                     : null,
+              ),
+              const SizedBox(height: 16),
+              LocationPanel(
+                location: camera?.location,
+                saved: camera != null,
+                connected: connected,
+                storing: _storingLocation,
+                onStore: _storeLocation,
               ),
               const SizedBox(height: 16),
               LiveViewPanel(canOpen: canCommand),

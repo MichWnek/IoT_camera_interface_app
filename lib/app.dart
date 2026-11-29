@@ -9,6 +9,7 @@ import 'package:camera_trap_app/data/stream/camera_stream_client.dart';
 import 'package:camera_trap_app/data/stream/wifi_network.dart';
 import 'package:camera_trap_app/features/dashboard/view/dashboard_screen.dart';
 import 'package:camera_trap_app/core/theme/app_theme.dart';
+import 'package:camera_trap_app/state/active_session_cubit.dart';
 import 'package:camera_trap_app/state/bluetooth_cubit.dart';
 import 'package:camera_trap_app/state/cameras_cubit.dart';
 import 'package:camera_trap_app/state/settings_cubit.dart';
@@ -61,6 +62,13 @@ class CameraTrapApp extends StatelessWidget {
       child: MultiBlocProvider(
         providers: [
           BlocProvider(create: (_) => CamerasCubit(cameraRepository)..load()),
+          // App-wide, so a connection survives moving between screens.
+          BlocProvider(
+            create: (context) => ActiveSessionCubit(
+              service: cameraService,
+              cameras: context.read<CamerasCubit>(),
+            ),
+          ),
           BlocProvider(
             create: (_) => SettingsCubit(settingsRepository)..load(),
           ),

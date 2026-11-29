@@ -87,7 +87,7 @@ class CameraRecord {
     name: trap.name,
     bleMac: trap.bleMac,
     status: trap.status,
-    lastConfig: lastConfig,
+    lastConfig: lastConfig ?? trap.config,
     configUpdatedAt: configUpdatedAt,
     statusLabel: statusLabel,
     location: location,
@@ -132,8 +132,13 @@ class CameraRecord {
   final DateTime updatedAt;
 
   /// Converts this persisted record back into the UI/domain [CameraTrap].
-  CameraTrap toCameraTrap() =>
-      CameraTrap(id: id, name: name, bleMac: bleMac, status: status);
+  CameraTrap toCameraTrap() => CameraTrap(
+    id: id,
+    name: name,
+    bleMac: bleMac,
+    status: status,
+    config: lastConfig,
+  );
 
   /// The `cameras` columns that hold the last known [DeviceStatus], all null
   /// when there is none. The only place a status is turned into columns:
@@ -152,14 +157,16 @@ class CameraRecord {
     DatabaseSchema.colEventCount: status?.eventCount,
   };
 
+  /// How [lastConfig] is stored: [CameraConfig.toJson] as text.
+  static String? encodeConfig(CameraConfig? config) =>
+      config == null ? null : jsonEncode(config.toJson());
+
   Map<String, Object?> toMap() => {
     DatabaseSchema.colId: id,
     DatabaseSchema.colName: name,
     DatabaseSchema.colBleMac: bleMac,
     ...statusColumns(status),
-    DatabaseSchema.colConfigJson: lastConfig == null
-        ? null
-        : jsonEncode(lastConfig!.toJson()),
+    DatabaseSchema.colConfigJson: encodeConfig(lastConfig),
     DatabaseSchema.colConfigUpdatedAtMs:
         configUpdatedAt?.millisecondsSinceEpoch,
     DatabaseSchema.colStatusLabel: statusLabel,

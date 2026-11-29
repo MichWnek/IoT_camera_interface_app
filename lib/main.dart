@@ -4,23 +4,31 @@ import 'package:camera_trap_app/data/ble/flutter_blue_plus_adapter.dart';
 import 'package:camera_trap_app/data/camera/ble_camera_service.dart';
 import 'package:camera_trap_app/data/camera_repository.dart';
 import 'package:camera_trap_app/data/fake/fake_camera_service.dart';
-import 'package:camera_trap_app/data/settings_repository.dart';
+import 'package:camera_trap_app/data/database/app_database.dart';
+import 'package:camera_trap_app/data/database/camera_database_repository.dart';
+import 'package:camera_trap_app/data/database/sqlite_camera_repository.dart';
+import 'package:camera_trap_app/data/database/sqlite_settings_repository.dart';
 
 /// `flutter run --dart-define=FAKE_CAMERAS=true` runs with simulated cameras,
 /// for working on the screens without hardware.
 const useFakeCameras = bool.fromEnvironment('FAKE_CAMERAS');
 
-void main() {
+Future<void> main() async {
+  // Plugins (sqflite) need the engine before runApp.
+  WidgetsFlutterBinding.ensureInitialized();
+  final database = await AppDatabase.open();
   final bleAdapter = FlutterBluePlusAdapter();
   runApp(
     CameraTrapApp(
       cameraService: useFakeCameras
           ? FakeCameraService()
           : BleCameraService(bleAdapter),
-      cameraRepository: InMemoryCameraRepository(
-        useFakeCameras ? FakeCameraService.sampleCameras() : const [],
-      ),
-      settingsRepository: InMemorySettingsRepository(),
+      // Fake mode stays in memory so sample cameras never land in the real
+      // database.
+      cameraRepository: useFakeCameras
+          ? InMemoryCameraRepository(FakeCameraService.sampleCameras())
+          : SqliteCameraRepository(CameraDatabaseRepository(database)),
+      settingsRepository: SqliteSettingsRepository(database),
       bleAdapter: bleAdapter,
     ),
   );

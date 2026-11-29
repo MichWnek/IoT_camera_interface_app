@@ -69,7 +69,10 @@ void main() {
 
         final loaded = await cameraRepo.getById('cam-1');
         expect(loaded, isNotNull);
-        expect(loaded!.toCameraTrap(), equals(trap));
+        expect(
+          loaded!.toCameraTrap(),
+          equals(trap.copyWith(config: customConfig)),
+        );
         expect(loaded.lastConfig, equals(customConfig));
         expect(loaded.statusLabel, equals('ok'));
         expect(loaded.location?.latitude, equals(50.0647));

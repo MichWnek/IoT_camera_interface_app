@@ -90,7 +90,7 @@ class CameraDatabaseRepository {
         }
       });
 
-  /// Saves the name, MAC and status of [trap], adding the camera if it is
+  /// Saves the name, MAC and status and config of [trap], adding the camera if it is
   /// new. Everything else stored for an existing camera (last config,
   /// location, notes, extra, createdAt) is left untouched.
   ///
@@ -105,6 +105,10 @@ class CameraDatabaseRepository {
         DatabaseSchema.colName: trap.name,
         DatabaseSchema.colBleMac: CameraRecord.normalizeBleMac(trap.bleMac),
         ...CameraRecord.statusColumns(trap.status),
+        // copyWith can't set config back to null, so null means "not read
+        // yet": keep what's stored rather than erasing it.
+        if (trap.config != null)
+          DatabaseSchema.colConfigJson: CameraRecord.encodeConfig(trap.config),
         DatabaseSchema.colUpdatedAtMs: now.millisecondsSinceEpoch,
       },
       insertValues: CameraRecord.fromCameraTrap(
@@ -129,9 +133,7 @@ class CameraDatabaseRepository {
     CameraConfig? config, {
     DateTime? updatedAt,
   }) => _updateFields(id, {
-    DatabaseSchema.colConfigJson: config == null
-        ? null
-        : jsonEncode(config.toJson()),
+    DatabaseSchema.colConfigJson: CameraRecord.encodeConfig(config),
     DatabaseSchema.colConfigUpdatedAtMs: config == null
         ? null
         : (updatedAt ?? DateTime.now()).millisecondsSinceEpoch,

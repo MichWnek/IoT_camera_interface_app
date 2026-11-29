@@ -15,8 +15,7 @@ abstract interface class CameraRepository {
   Future<void> deleteCamera(String id);
 }
 
-/// Keeps cameras for as long as the app runs; they're gone after a restart.
-// TODO: replace with a persistent implementation once the local database lands.
+/// Keeps cameras in memory only; used in tests and with FAKE_CAMERAS
 class InMemoryCameraRepository implements CameraRepository {
   InMemoryCameraRepository([List<CameraTrap> cameras = const []])
     : _cameras = [...cameras];

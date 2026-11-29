@@ -25,6 +25,7 @@ class WifiAccess {
     required this.password,
     required this.ip,
     required this.streamUri,
+    this.httpPort = defaultHttpPort,
   });
 
   /// Parses an `ENABLE_WIFI` or `WIFI_INFO` reply, e.g.
@@ -46,7 +47,7 @@ class WifiAccess {
 
     // The firmware always sends "url"; the fallback is its fixed layout.
     final url = json['url'] == null
-        ? 'http://$ip:$streamPort/stream'
+        ? 'http://$ip:$defaultStreamPort/stream'
         : json.stringField('url');
     final streamUri = Uri.tryParse(url);
     if (streamUri == null ||
@@ -66,8 +67,8 @@ class WifiAccess {
 
   /// The firmware's ports: pages and JSON on 80, the video on its own server
   /// on 81 so the rest keeps answering while someone watches.
-  static const httpPort = 80;
-  static const streamPort = 81;
+  static const defaultHttpPort = 80;
+  static const defaultStreamPort = 81;
 
   final WifiMode mode;
 
@@ -84,12 +85,18 @@ class WifiAccess {
   /// module isn't ready.
   final Uri streamUri;
 
+  /// Where [statusUri] and [captureUri] are. The firmware always uses 80;
+  /// tests point it at a local server.
+  final int httpPort;
+
   /// The same JSON as the Bluetooth status. Cheap, so good for checking that
   /// the camera can be reached.
-  Uri get statusUri => Uri(scheme: 'http', host: ip, path: '/status');
+  Uri get statusUri =>
+      Uri(scheme: 'http', host: ip, port: httpPort, path: '/status');
 
   /// One JPEG picture.
-  Uri get captureUri => Uri(scheme: 'http', host: ip, path: '/capture');
+  Uri get captureUri =>
+      Uri(scheme: 'http', host: ip, port: httpPort, path: '/capture');
 
   @override
   bool operator ==(Object other) =>
@@ -98,10 +105,12 @@ class WifiAccess {
       other.ssid == ssid &&
       other.password == password &&
       other.ip == ip &&
-      other.streamUri == streamUri;
+      other.streamUri == streamUri &&
+      other.httpPort == httpPort;
 
   @override
-  int get hashCode => Object.hash(mode, ssid, password, ip, streamUri);
+  int get hashCode =>
+      Object.hash(mode, ssid, password, ip, streamUri, httpPort);
 
   @override
   String toString() => 'WifiAccess(${mode.code}, $ssid, $ip, $streamUri)';

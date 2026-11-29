@@ -3,6 +3,7 @@ import 'package:camera_trap_app/data/camera_repository.dart';
 import 'package:camera_trap_app/data/camera_service.dart';
 import 'package:camera_trap_app/data/models/theme_preference.dart';
 import 'package:camera_trap_app/data/settings_repository.dart';
+import 'package:camera_trap_app/data/stream/camera_stream_client.dart';
 import 'package:camera_trap_app/features/dashboard/view/dashboard_screen.dart';
 import 'package:camera_trap_app/core/theme/app_theme.dart';
 import 'package:camera_trap_app/state/bluetooth_cubit.dart';
@@ -18,12 +19,14 @@ class CameraTrapApp extends StatelessWidget {
     required this.cameraRepository,
     required this.settingsRepository,
     required this.bleAdapter,
+    required this.streamClient,
   });
 
   final CameraService cameraService;
   final CameraRepository cameraRepository;
   final SettingsRepository settingsRepository;
   final BleAdapter bleAdapter;
+  final CameraStreamClient streamClient;
 
   static ThemeMode _themeMode(ThemePreference preference) =>
       switch (preference) {
@@ -41,6 +44,7 @@ class CameraTrapApp extends StatelessWidget {
       providers: [
         RepositoryProvider<CameraService>.value(value: cameraService),
         RepositoryProvider<BleAdapter>.value(value: bleAdapter),
+        RepositoryProvider<CameraStreamClient>.value(value: streamClient),
       ],
       child: MultiBlocProvider(
         providers: [

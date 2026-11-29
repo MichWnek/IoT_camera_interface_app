@@ -6,8 +6,9 @@ import 'package:camera_trap_app/data/camera_service.dart';
 import 'package:camera_trap_app/data/models/camera_config.dart';
 import 'package:camera_trap_app/data/models/camera_event.dart';
 import 'package:camera_trap_app/data/models/camera_trap.dart';
-import 'package:camera_trap_app/features/configuration/widgets/config_form.dart';
+import 'package:camera_trap_app/features/configuration/widgets/config_panel.dart';
 import 'package:camera_trap_app/features/configuration/widgets/connection_panel.dart';
+import 'package:camera_trap_app/features/live_view/widgets/live_view_panel.dart';
 import 'package:camera_trap_app/features/shared/widgets/bluetooth_problem.dart';
 import 'package:camera_trap_app/features/shared/widgets/status_summary.dart';
 import 'package:camera_trap_app/state/bluetooth_cubit.dart';
@@ -125,6 +126,16 @@ class _ConfigurationViewState extends State<_ConfigurationView> {
         await session.sleep();
       } catch (_) {
         // Leaving anyway; the camera sleeps by itself after 5 minutes.
+      }
+    } else if (session.state.status?.wifiOn ?? false) {
+      // The live view turns Wi-Fi off when it closes, but leaving closes the
+      // Bluetooth session in the same moment, before that command could go
+      // out. Sleeping turns Wi-Fi off anyway.
+      try {
+        await session.disableWifi();
+      } catch (_) {
+        // Leaving anyway; the camera turns Wi-Fi off after 10 minutes
+        // without viewers.
       }
     }
     if (mounted) navigator.pop();
@@ -330,6 +341,18 @@ class _ConfigurationViewState extends State<_ConfigurationView> {
           body: ListView(
             padding: const EdgeInsets.all(16),
             children: [
+              Text('Status', style: text.titleMedium),
+              const SizedBox(height: 4),
+              StatusSummary(status: session.status ?? camera?.status),
+              if (lastEvent != null) ...[
+                const SizedBox(height: 8),
+                Text(
+                  'Last detection: ${describeEvent(lastEvent)}'
+                  '${lastEventTime == null ? '' : ' · ${formatDateTime(context, lastEventTime)}'}',
+                  key: const Key('last_event'),
+                ),
+              ],
+              const SizedBox(height: 16),
               ConnectionPanel(
                 session: session,
                 bluetoothProblem: bluetoothProblem,
@@ -343,57 +366,20 @@ class _ConfigurationViewState extends State<_ConfigurationView> {
                     : null,
               ),
               const SizedBox(height: 16),
-              Text('Status', style: text.titleMedium),
-              const SizedBox(height: 4),
-              StatusSummary(status: session.status ?? camera?.status),
-              if (lastEvent != null) ...[
-                const SizedBox(height: 8),
-                Text(
-                  'Last detection: ${describeEvent(lastEvent)}'
-                  '${lastEventTime == null ? '' : ' · ${formatDateTime(context, lastEventTime)}'}',
-                  key: const Key('last_event'),
-                ),
-              ],
-              const SizedBox(height: 24),
-              Text('Configuration', style: text.titleMedium),
-              if (!connected)
-                Text(
-                  _savedIsFromCamera
-                      ? 'Last read from the camera. Connect to apply changes.'
-                      : 'Default settings. Connect to read the camera’s own '
-                            'and apply changes.',
-                  style: text.bodySmall,
-                ),
-              const SizedBox(height: 8),
-              ConfigForm(
-                config: _draft,
-                enabled: !_applying,
-                onChanged: (config) => setState(() => _draft = config),
-              ),
+              LiveViewPanel(canOpen: canCommand),
               const SizedBox(height: 16),
-              Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                children: [
-                  ElevatedButton(
-                    key: const Key('reset_button'),
-                    onPressed: hasChanges && !_applying ? _reset : null,
-                    child: const Text('Reset'),
-                  ),
-                  ElevatedButton(
-                    key: const Key('apply_button'),
-                    // Only a connected camera can take the new configuration.
-                    onPressed: hasChanges && session.canCommand && !_applying
-                        ? _apply
-                        : null,
-                    child: Text(_applying ? 'Applying…' : 'Apply'),
-                  ),
-                  OutlinedButton(
-                    key: const Key('test_button'),
-                    onPressed: session.canCommand && !_pinging ? _ping : null,
-                    child: const Text('Test'),
-                  ),
-                ],
+              ConfigPanel(
+                draft: _draft,
+                hasChanges: hasChanges,
+                connected: connected,
+                fromCamera: _savedIsFromCamera,
+                applying: _applying,
+                onChanged: (config) => setState(() => _draft = config),
+                onReset: hasChanges && !_applying ? _reset : null,
+                // Only a connected camera can take the new configuration.
+                onApply: hasChanges && session.canCommand && !_applying
+                    ? _apply
+                    : null,
               ),
               const SizedBox(height: 24),
               Text('Device', style: text.titleMedium),
@@ -423,6 +409,11 @@ class _ConfigurationViewState extends State<_ConfigurationView> {
                 runSpacing: 8,
                 children: [
                   OutlinedButton(
+                    key: const Key('test_button'),
+                    onPressed: session.canCommand && !_pinging ? _ping : null,
+                    child: const Text('Ping'),
+                  ),
+                  OutlinedButton(
                     key: const Key('trigger_button'),
                     onPressed: canCommand
                         ? () => _command(
@@ -432,7 +423,7 @@ class _ConfigurationViewState extends State<_ConfigurationView> {
                                 'here',
                           )
                         : null,
-                    child: const Text('Test detection'),
+                    child: const Text('Test'),
                   ),
                   OutlinedButton(
                     key: const Key('reboot_button'),

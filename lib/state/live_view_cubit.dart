@@ -161,10 +161,14 @@ class LiveViewCubit extends Cubit<LiveViewState> {
     if (attempt != _attempt) return;
 
     _emit(LiveViewState(phase: LiveViewPhase.starting, access: access));
+    // For the log: whether the video ever worked tells a camera that can't
+    // grab pictures from one that stopped later.
+    var pictures = 0;
     _video = _client
         .frames(access)
         .listen(
           (frame) {
+            pictures++;
             _lastFrame = frame;
             _frames.add(frame);
             if (state.phase != LiveViewPhase.streaming) {
@@ -174,10 +178,18 @@ class LiveViewCubit extends Cubit<LiveViewState> {
             }
           },
           onError: (Object error) {
+            debugPrint(
+              'Live view: video failed after $pictures pictures: '
+              '$error',
+            );
             _video = null;
             _fail(_videoFailure(error, access), access);
           },
           onDone: () {
+            debugPrint(
+              'Live view: the camera ended the video after '
+              '$pictures pictures',
+            );
             _video = null;
             _fail(videoStoppedMessage(access.ssid), access);
           },

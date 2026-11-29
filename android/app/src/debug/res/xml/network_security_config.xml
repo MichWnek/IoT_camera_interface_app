@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Debug builds only (replaces src/main/res/xml/network_security_config.xml):
+     cleartext to any address, for the firmware's home-network test mode
+     (WIFI_USE_HOME_NETWORK), where the camera's IP is whatever the router
+     gives it. -->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true" />
+</network-security-config>

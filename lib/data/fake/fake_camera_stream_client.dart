@@ -41,21 +41,31 @@ class FakeCameraStreamClient implements CameraStreamClient {
       ++reachChecks > reachableAfter;
 
   @override
-  Stream<Uint8List> frames(WifiAccess access) async* {
+  Stream<Uint8List> frames(WifiAccess access) {
     final error = this.error;
-    if (error != null) throw error;
-    openStreams++;
-    try {
-      yield pictures.first;
-      // Periodic rather than a loop with delays: cancelling stops its timer
-      // straight away, which widget tests require.
-      yield* Stream.periodic(
-        frameInterval,
-        (i) => pictures[(i + 1) % pictures.length],
-      );
-    } finally {
-      openStreams--;
-    }
+    if (error != null) return Stream.error(error);
+
+    // A controller and a timer rather than an async* function: cancelling
+    // an async* stream doesn't finish under widget tests' fake time, which
+    // would leave the stream counted as open.
+    Timer? timer;
+    late final StreamController<Uint8List> controller;
+    controller = StreamController<Uint8List>(
+      onListen: () {
+        openStreams++;
+        var next = 0;
+        controller.add(pictures[next]);
+        timer = Timer.periodic(frameInterval, (_) {
+          next = (next + 1) % pictures.length;
+          controller.add(pictures[next]);
+        });
+      },
+      onCancel: () {
+        timer?.cancel();
+        openStreams--;
+      },
+    );
+    return controller.stream;
   }
 
   static const _pngs = [

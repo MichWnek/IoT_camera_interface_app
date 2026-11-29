@@ -8,6 +8,7 @@ import 'package:camera_trap_app/features/nearby/view/nearby_devices_screen.dart'
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:camera_trap_app/data/fake/fake_camera_service.dart';
+import 'package:camera_trap_app/data/fake/fake_camera_stream_client.dart';
 
 import 'fakes/fake_ble_adapter.dart';
 
@@ -29,6 +30,7 @@ CameraTrapApp testApp({CameraRepository? repository}) => CameraTrapApp(
       repository ?? InMemoryCameraRepository(FakeCameraService.sampleCameras()),
   settingsRepository: InMemorySettingsRepository(),
   bleAdapter: FakeBleAdapter(),
+  streamClient: FakeCameraStreamClient(),
 );
 
 void main() {

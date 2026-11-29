@@ -1,3 +1,5 @@
+import 'package:camera_trap_app/core/geo.dart';
+
 /// Where a camera is mounted, stored by the user while standing next to it
 /// and used to navigate back to it with the compass.
 class CameraLocation {
@@ -19,6 +21,9 @@ class CameraLocation {
 
   /// When the location was stored, shown so the user knows how old it is.
   final DateTime? updatedAt;
+
+  /// For the distance and bearing functions in `geo.dart`.
+  GeoPoint get point => (latitude: latitude, longitude: longitude);
 
   @override
   bool operator ==(Object other) =>

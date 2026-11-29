@@ -4,6 +4,8 @@
 <dict>
 	<key>NSBluetoothAlwaysUsageDescription</key>
 	<string>Bluetooth is used to find, configure and check the status of your camera traps.</string>
+	<key>NSLocationWhenInUseUsageDescription</key>
+	<string>Your location is used to save where a camera trap is mounted and to guide you back to it.</string>
 	<key>CADisableMinimumFrameDurationOnPhone</key>
 	<true/>
 	<key>CFBundleDevelopmentRegion</key>

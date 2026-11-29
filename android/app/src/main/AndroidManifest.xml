@@ -7,13 +7,20 @@
         android:usesPermissionFlags="neverForLocation" />
     <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
 
-    <!-- Bluetooth LE, Android 11 and older: scanning needs location. -->
+    <!-- Bluetooth LE, Android 11 and older: scanning needs location (the
+         location permissions below). -->
     <uses-permission android:name="android.permission.BLUETOOTH"
         android:maxSdkVersion="30" />
     <uses-permission android:name="android.permission.BLUETOOTH_ADMIN"
         android:maxSdkVersion="30" />
-    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION"
-        android:maxSdkVersion="30" />
+
+    <!-- GPS navigation to cameras: storing where a camera is and finding it
+         again. Fine (precise) location is the one that matters; Android 12+
+         requires coarse to be requested alongside it, and the user may
+         grant only coarse ("approximate"), which the app then explains.
+         Also covers BLE scanning on Android 11 and older. -->
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
 
     <!-- Live view: the camera's video and status come over its Wi-Fi as
          HTTP. Debug and profile builds get this from their own manifests

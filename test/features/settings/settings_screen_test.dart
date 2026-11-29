@@ -3,6 +3,8 @@ import 'package:camera_trap_app/core/theme/app_theme.dart';
 import 'package:camera_trap_app/data/camera_repository.dart';
 import 'package:camera_trap_app/data/fake/fake_camera_service.dart';
 import 'package:camera_trap_app/data/fake/fake_camera_stream_client.dart';
+import 'package:camera_trap_app/data/fake/fake_compass_service.dart';
+import 'package:camera_trap_app/data/fake/fake_location_service.dart';
 import 'package:camera_trap_app/data/stream/wifi_network.dart';
 import 'package:camera_trap_app/data/models/theme_preference.dart';
 import 'package:camera_trap_app/data/settings_repository.dart';
@@ -26,6 +28,8 @@ Future<void> pumpApp(
       bleAdapter: FakeBleAdapter(),
       streamClient: FakeCameraStreamClient(),
       wifiNetwork: const NoopWifiNetwork(),
+      locationService: FakeLocationService(),
+      compassService: FakeCompassService(),
     ),
   );
   await tester.pumpAndSettle();

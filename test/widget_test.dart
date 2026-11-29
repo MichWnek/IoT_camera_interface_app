@@ -9,6 +9,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:camera_trap_app/data/fake/fake_camera_service.dart';
 import 'package:camera_trap_app/data/fake/fake_camera_stream_client.dart';
+import 'package:camera_trap_app/data/fake/fake_compass_service.dart';
+import 'package:camera_trap_app/data/fake/fake_location_service.dart';
 import 'package:camera_trap_app/data/stream/wifi_network.dart';
 
 import 'fakes/fake_ble_adapter.dart';
@@ -33,6 +35,8 @@ CameraTrapApp testApp({CameraRepository? repository}) => CameraTrapApp(
   bleAdapter: FakeBleAdapter(),
   streamClient: FakeCameraStreamClient(),
   wifiNetwork: const NoopWifiNetwork(),
+  locationService: FakeLocationService(),
+  compassService: FakeCompassService(),
 );
 
 void main() {

@@ -5,6 +5,7 @@ import 'package:camera_trap_app/data/camera_service.dart';
 import 'package:camera_trap_app/data/models/camera_config.dart';
 import 'package:camera_trap_app/data/models/camera_event.dart';
 import 'package:camera_trap_app/data/models/device_status.dart';
+import 'package:camera_trap_app/data/models/wifi_access.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 
@@ -270,6 +271,12 @@ class CameraSessionCubit extends Cubit<CameraSessionState> {
     _emit(state.copyWith(config: stored));
     return stored;
   }
+
+  /// Turns on the camera's Wi-Fi for live video; see
+  /// [CameraConnection.enableWifi].
+  Future<WifiAccess> enableWifi() async => _connected.enableWifi();
+
+  Future<void> disableWifi() async => _connected.disableWifi();
 
   void _onEvent(CameraEvent event) {
     _detection?.cancel();

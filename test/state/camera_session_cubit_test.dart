@@ -214,6 +214,26 @@ void main() {
       cubit.ping(),
       throwsA(isA<CameraDisconnectedException>()),
     );
+    await expectLater(
+      cubit.enableWifi(),
+      throwsA(isA<CameraDisconnectedException>()),
+    );
+    await expectLater(
+      cubit.disableWifi(),
+      throwsA(isA<CameraDisconnectedException>()),
+    );
+    await cubit.close();
+  });
+
+  test('enableWifi and disableWifi go to the camera', () async {
+    final fake = service();
+    final cubit = CameraSessionCubit(fake, cameraId);
+    await cubit.connect();
+
+    expect(await cubit.enableWifi(), FakeCameraService.wifi);
+    await cubit.disableWifi();
+
+    expect(fake.connections.single.commands, ['ENABLE_WIFI', 'DISABLE_WIFI']);
     await cubit.close();
   });
 

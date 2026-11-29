@@ -159,10 +159,19 @@ void main() {
   });
 
   group('formatDistance', () {
-    test('metres below 1 km, rounded', () {
-      expect(formatDistance(0), '0 m');
-      expect(formatDistance(8.4), '8 m');
-      expect(formatDistance(849.6), '850 m');
+    test('metres below 1 km, to the nearest 10 m', () {
+      expect(formatDistance(10), '10 m');
+      expect(formatDistance(14.9), '10 m');
+      expect(formatDistance(15), '20 m');
+      expect(formatDistance(351), '350 m');
+      expect(formatDistance(356), '360 m');
+      expect(formatDistance(994), '990 m');
+    });
+
+    test('under 10 m says so, rather than "0 m"', () {
+      expect(formatDistance(0), '< 10 m');
+      expect(formatDistance(4), '< 10 m');
+      expect(formatDistance(9.9), '< 10 m');
     });
 
     test('kilometres with one decimal from 1 km', () {
@@ -173,6 +182,27 @@ void main() {
 
     test('just under 1 km that rounds up shows as km, not "1000 m"', () {
       expect(formatDistance(999.6), '1.0 km');
+    });
+  });
+
+  group('compassPoint', () {
+    test('the 8 points, each covering 45° centred on it', () {
+      expect(compassPoint(0), 'N');
+      expect(compassPoint(22.4), 'N');
+      expect(compassPoint(22.5), 'NE');
+      expect(compassPoint(90), 'E');
+      expect(compassPoint(141), 'SE');
+      expect(compassPoint(180), 'S');
+      expect(compassPoint(225), 'SW');
+      expect(compassPoint(270), 'W');
+      expect(compassPoint(322), 'NW');
+    });
+
+    test('wraps back to N just below 360° and for angles outside 0–360', () {
+      expect(compassPoint(337.5), 'N');
+      expect(compassPoint(359.9), 'N');
+      expect(compassPoint(-90), 'W');
+      expect(compassPoint(450), 'E');
     });
   });
 

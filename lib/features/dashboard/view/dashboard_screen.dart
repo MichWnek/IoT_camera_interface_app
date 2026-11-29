@@ -4,6 +4,7 @@ import 'package:camera_trap_app/data/ble/ble_types.dart';
 import 'package:camera_trap_app/data/models/camera_trap.dart';
 import 'package:camera_trap_app/features/configuration/view/configuration_screen.dart';
 import 'package:camera_trap_app/features/dashboard/widgets/camera_card.dart';
+import 'package:camera_trap_app/features/navigation/view/navigation_screen.dart';
 import 'package:camera_trap_app/features/nearby/view/nearby_devices_screen.dart';
 import 'package:camera_trap_app/features/settings/view/settings_screen.dart';
 import 'package:camera_trap_app/features/shared/widgets/bluetooth_problem.dart';
@@ -46,6 +47,11 @@ class _DashboardScreenState extends State<DashboardScreen> {
             ConfigurationScreen(cameraId: camera.id, name: camera.name),
       ),
     );
+  }
+
+  /// Doesn't connect: finding the camera needs only the GPS.
+  void _openNavigation(CameraTrap camera) {
+    Navigator.of(context).push(NavigationScreen.route(camera.id));
   }
 
   void _openNearby() {
@@ -113,6 +119,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
       onCancel: disconnect,
       onDisconnect: disconnect,
       onSleep: active == null ? null : () => _sleep(active),
+      onNavigate: () => _openNavigation(camera),
     );
 
     if (active == null || active.cameraId != camera.id) return card(null);

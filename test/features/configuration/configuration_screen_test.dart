@@ -3,7 +3,9 @@ import 'package:camera_trap_app/data/camera_repository.dart';
 import 'package:camera_trap_app/data/camera_service.dart';
 import 'package:camera_trap_app/data/fake/fake_camera_service.dart';
 import 'package:camera_trap_app/data/fake/fake_camera_stream_client.dart';
+import 'package:camera_trap_app/data/fake/fake_compass_service.dart';
 import 'package:camera_trap_app/data/fake/fake_location_service.dart';
+import 'package:camera_trap_app/data/location/compass_service.dart';
 import 'package:camera_trap_app/data/location/location_service.dart';
 import 'package:camera_trap_app/data/models/camera_config.dart';
 import 'package:camera_trap_app/data/models/camera_event.dart';
@@ -13,6 +15,7 @@ import 'package:camera_trap_app/data/stream/wifi_network.dart';
 import 'package:camera_trap_app/features/configuration/view/configuration_screen.dart';
 import 'package:camera_trap_app/features/configuration/widgets/config_panel.dart';
 import 'package:camera_trap_app/features/navigation/store_location_flow.dart';
+import 'package:camera_trap_app/features/navigation/view/navigation_screen.dart';
 import 'package:camera_trap_app/state/active_session_cubit.dart';
 import 'package:camera_trap_app/state/bluetooth_cubit.dart';
 import 'package:camera_trap_app/state/cameras_cubit.dart';
@@ -67,6 +70,7 @@ Future<CamerasCubit> pumpConfigurationScreen(
         RepositoryProvider<LocationService>.value(
           value: locationService ?? FakeLocationService(),
         ),
+        RepositoryProvider<CompassService>.value(value: FakeCompassService()),
       ],
       child: MultiBlocProvider(
         providers: [
@@ -755,7 +759,7 @@ void main() {
     testWidgets('shows the stored location', (tester) async {
       await pumpConfigurationScreen(tester); // Camera 1 has one
 
-      expect(find.text('50.06800, 19.91200'), findsOneWidget);
+      expect(find.text('51.26153, 22.53156'), findsOneWidget);
       expect(find.byKey(const Key('location_stored_at')), findsOneWidget);
       expect(find.text('Update location'), findsOneWidget);
     });
@@ -1020,6 +1024,42 @@ void main() {
       await pumpDialog(tester);
 
       expect(stored(cameras, 'AA:BB:CC:00:00:09')?.latitude, 50.07);
+    });
+
+    group('navigate button', () {
+      final navigateButton = find.byKey(const Key('navigate_button'));
+      bool canNavigate(WidgetTester tester) =>
+          tester.widget<IconButton>(navigateButton).onPressed != null;
+
+      testWidgets('opens the compass towards a camera with a location', (
+        tester,
+      ) async {
+        await pumpConfigurationScreen(tester); // Camera 1 has one
+        expect(canNavigate(tester), isTrue);
+
+        await tester.tap(navigateButton);
+        // Not pumpAndSettle: "Waiting for GPS…" spins until a fix.
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 400));
+
+        expect(find.byType(NavigationScreen), findsOneWidget);
+        expect(find.byKey(const Key('nav_waiting')), findsOneWidget);
+      });
+
+      testWidgets('is disabled while no location is stored', (tester) async {
+        await openCamera3(tester, FakeLocationService());
+
+        expect(canNavigate(tester), isFalse);
+      });
+
+      testWidgets('is not shown for a camera not in my cameras', (
+        tester,
+      ) async {
+        await pumpConfigurationScreen(tester, cameraId: 'unsaved', name: 'X');
+
+        expect(find.byKey(const Key('add_camera_button')), findsOneWidget);
+        expect(navigateButton, findsNothing);
+      });
     });
   });
 }

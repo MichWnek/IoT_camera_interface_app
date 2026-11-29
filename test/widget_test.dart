@@ -5,6 +5,7 @@ import 'package:camera_trap_app/data/models/camera_trap.dart';
 import 'package:camera_trap_app/data/settings_repository.dart';
 import 'package:camera_trap_app/features/configuration/view/configuration_screen.dart';
 import 'package:camera_trap_app/features/dashboard/widgets/camera_card.dart';
+import 'package:camera_trap_app/features/navigation/view/navigation_screen.dart';
 import 'package:camera_trap_app/features/nearby/view/nearby_devices_screen.dart';
 import 'package:camera_trap_app/state/camera_session_cubit.dart';
 import 'package:flutter/material.dart';
@@ -169,12 +170,43 @@ void main() {
 
       expect(
         cardText(tester, one.id, 'card_location'),
-        '50.06800, 19.91200 · stored Nov 24',
+        '51.26153, 22.53156 · stored Nov 24',
       );
       expect(
         cardText(tester, three.id, 'card_location'),
         'Location not stored',
       );
+    });
+
+    testWidgets('a camera with a location can be navigated to, without '
+        'connecting to it', (tester) async {
+      await tester.pumpWidget(testApp());
+      await tester.pumpAndSettle();
+
+      expect(inCard(one.id, 'card_navigate_button'), findsOneWidget);
+      expect(inCard(two.id, 'card_navigate_button'), findsOneWidget);
+      expect(inCard(three.id, 'card_navigate_button'), findsNothing);
+
+      await tester.tap(inCard(two.id, 'card_navigate_button'));
+      // Not pumpAndSettle: "Waiting for GPS…" spins until a fix.
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+
+      expect(find.byType(NavigationScreen), findsOneWidget);
+      expect(find.byType(ConfigurationScreen), findsNothing);
+      expect(
+        find.descendant(
+          of: find.byType(NavigationScreen),
+          matching: find.text('Camera 2'),
+        ),
+        findsOneWidget,
+        reason: 'the title',
+      );
+
+      await tester.pageBack();
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+      expect(cardText(tester, two.id, 'card_connection'), 'Not connected');
     });
 
     testWidgets('Connect connects from the dashboard, without opening the '

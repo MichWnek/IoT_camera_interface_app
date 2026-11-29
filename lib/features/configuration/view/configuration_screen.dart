@@ -9,6 +9,7 @@ import 'package:camera_trap_app/data/models/camera_trap.dart';
 import 'package:camera_trap_app/features/configuration/widgets/config_panel.dart';
 import 'package:camera_trap_app/features/configuration/widgets/connection_panel.dart';
 import 'package:camera_trap_app/features/live_view/widgets/live_view_panel.dart';
+import 'package:camera_trap_app/features/navigation/view/navigation_screen.dart';
 import 'package:camera_trap_app/features/navigation/store_location_flow.dart';
 import 'package:camera_trap_app/features/navigation/widgets/location_panel.dart';
 import 'package:camera_trap_app/features/shared/widgets/bluetooth_problem.dart';
@@ -378,6 +379,17 @@ class _ConfigurationViewState extends State<_ConfigurationView> {
         appBar: AppBar(
           title: Text(widget.name, style: text.titleLarge),
           actions: [
+            if (camera != null)
+              IconButton(
+                key: const Key('navigate_button'),
+                icon: const Icon(Icons.explore_outlined),
+                tooltip: 'Navigate to the camera',
+                onPressed: camera.location == null
+                    ? null
+                    : () =>
+                          Navigator.of(context)
+                              .push(NavigationScreen.route(widget.cameraId)),
+              ),
             if (canAdd)
               IconButton(
                 key: const Key('add_camera_button'),

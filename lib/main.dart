@@ -20,6 +20,14 @@ import 'package:camera_trap_app/data/database/sqlite_settings_repository.dart';
 /// for working on the screens without hardware.
 const useFakeCameras = bool.fromEnvironment('FAKE_CAMERAS');
 
+/// With `FAKE_CAMERAS`, also `--dart-define=REAL_SENSORS=true` keeps the
+/// phone's real GPS and compass instead of the demo ones: for testing the
+/// navigation screen against the sample cameras, walking around or with a
+/// mock location (emulator Extended Controls or a mock-location app).
+/// Without `FAKE_CAMERAS` the sensors are real anyway.
+const useRealSensors = bool.fromEnvironment('REAL_SENSORS');
+const _useFakeSensors = useFakeCameras && !useRealSensors;
+
 Future<void> main() async {
   // Plugins (sqflite) need the engine before runApp.
   WidgetsFlutterBinding.ensureInitialized();
@@ -43,10 +51,10 @@ Future<void> main() async {
       wifiNetwork: useFakeCameras
           ? const NoopWifiNetwork()
           : const PlatformWifiNetwork(),
-      locationService: useFakeCameras
+      locationService: _useFakeSensors
           ? FakeLocationService.demo()
           : const GeolocatorLocationService(),
-      compassService: useFakeCameras
+      compassService: _useFakeSensors
           ? FakeCompassService.demo()
           : const FlutterCompassService(),
     ),

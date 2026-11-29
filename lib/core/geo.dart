@@ -109,9 +109,21 @@ class HeadingSmoother {
   }
 }
 
-/// A distance for people walking: "8 m", "850 m", "1.2 km", "12.5 km".
+/// A distance for people walking: "< 10 m", "350 m", "1.2 km", "12.5 km".
+///
+/// Metres go in steps of 10: phone GPS is rarely better than that, so the
+/// number doesn't flicker with every reading, and it changes about every
+/// 10 steps walked. Under 10 m it says so rather than "0 m", which would
+/// suggest the camera is right here.
 String formatDistance(double meters) {
-  final rounded = meters.round();
+  if (meters < 10) return '< 10 m';
+  final rounded = (meters / 10).round() * 10;
   if (rounded < 1000) return '$rounded m';
   return '${(meters / 1000).toStringAsFixed(1)} km';
 }
+
+const _compassPoints = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'];
+
+/// The nearest of the 8 compass points: 0 → "N", 50 → "NE", 322 → "NW".
+String compassPoint(double degrees) =>
+    _compassPoints[((normalizeDegrees(degrees) + 22.5) ~/ 45) % 8];

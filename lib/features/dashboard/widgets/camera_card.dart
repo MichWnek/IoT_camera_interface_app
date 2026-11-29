@@ -19,6 +19,7 @@ class CameraCard extends StatelessWidget {
     this.onCancel,
     this.onSleep,
     this.onDisconnect,
+    this.onNavigate,
   });
 
   final CameraTrap cameraTrap;
@@ -32,6 +33,10 @@ class CameraCard extends StatelessWidget {
   final VoidCallback? onCancel;
   final VoidCallback? onSleep;
   final VoidCallback? onDisconnect;
+
+  /// Opens the compass towards the camera; the button only shows when its
+  /// location is stored.
+  final VoidCallback? onNavigate;
 
   @override
   Widget build(BuildContext context) {
@@ -63,7 +68,10 @@ class CameraCard extends StatelessWidget {
               const SizedBox(height: 4),
               StatusSummary(status: cameraTrap.status),
               const SizedBox(height: 8),
-              _LocationRow(location: cameraTrap.location),
+              _LocationRow(
+                location: cameraTrap.location,
+                onNavigate: onNavigate,
+              ),
               const Divider(height: 24),
               _ConnectionRow(
                 session: session ?? const CameraSessionState(),
@@ -80,11 +88,13 @@ class CameraCard extends StatelessWidget {
   }
 }
 
-/// "📍 50.06800, 19.91200 · stored Nov 24", or that there's none.
+/// "📍 50.06800, 19.91200 · stored Nov 24", or that there's none, with a
+/// button to navigate there.
 class _LocationRow extends StatelessWidget {
-  const _LocationRow({required this.location});
+  const _LocationRow({required this.location, this.onNavigate});
 
   final CameraLocation? location;
+  final VoidCallback? onNavigate;
 
   @override
   Widget build(BuildContext context) {
@@ -119,6 +129,15 @@ class _LocationRow extends StatelessWidget {
         Expanded(
           child: Text(label, key: const Key('card_location'), style: style),
         ),
+        if (location != null && onNavigate != null)
+          IconButton(
+            key: const Key('card_navigate_button'),
+            icon: const Icon(Icons.explore_outlined),
+            color: colors.primary,
+            tooltip: 'Navigate to the camera',
+            visualDensity: VisualDensity.compact,
+            onPressed: onNavigate,
+          ),
       ],
     );
   }

@@ -75,8 +75,8 @@ class FakeCameraService implements CameraService {
       ),
       config: CameraConfig.defaults,
       location: CameraLocation(
-        latitude: 50.0680,
-        longitude: 19.9120,
+        latitude: 51.261529433980485,
+        longitude: 22.531564688239595,
         updatedAt: DateTime(2026, 11, 24, 18, 25),
       ),
     ),

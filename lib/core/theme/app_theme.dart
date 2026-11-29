@@ -18,6 +18,9 @@ abstract final class AppTheme {
       error: Color.fromARGB(255, 255, 1, 1),
       outline: Color.fromARGB(255, 200, 0, 0),
       surfaceContainerLow: Color.fromARGB(232, 46, 0, 0),
+      secondaryContainer: Color.fromARGB(232, 80, 0, 0),
+      onSecondaryContainer: Color.fromARGB(232, 255, 0, 0),
+      outlineVariant: Color.fromARGB(232, 77, 19, 19),
     ),
   );
 }

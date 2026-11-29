@@ -13,6 +13,7 @@ import 'package:camera_trap_app/data/stream/wifi_network.dart';
 import 'package:camera_trap_app/features/configuration/view/configuration_screen.dart';
 import 'package:camera_trap_app/features/configuration/widgets/config_panel.dart';
 import 'package:camera_trap_app/features/navigation/store_location_flow.dart';
+import 'package:camera_trap_app/state/active_session_cubit.dart';
 import 'package:camera_trap_app/state/bluetooth_cubit.dart';
 import 'package:camera_trap_app/state/cameras_cubit.dart';
 import 'package:camera_trap_app/state/cameras_state.dart';
@@ -51,14 +52,12 @@ Future<CamerasCubit> pumpConfigurationScreen(
   final cameras = CamerasCubit(
     InMemoryCameraRepository(FakeCameraService.sampleCameras()),
   );
+  final cameraService =
+      service ?? FakeCameraService(delay: Duration.zero, config: _cameraConfig);
   await tester.pumpWidget(
     MultiRepositoryProvider(
       providers: [
-        RepositoryProvider<CameraService>.value(
-          value:
-              service ??
-              FakeCameraService(delay: Duration.zero, config: _cameraConfig),
-        ),
+        RepositoryProvider<CameraService>.value(value: cameraService),
         RepositoryProvider<CameraStreamClient>.value(
           value: streamClient ?? FakeCameraStreamClient(),
         ),
@@ -72,6 +71,10 @@ Future<CamerasCubit> pumpConfigurationScreen(
       child: MultiBlocProvider(
         providers: [
           BlocProvider.value(value: cameras..load()),
+          BlocProvider(
+            create: (_) =>
+                ActiveSessionCubit(service: cameraService, cameras: cameras),
+          ),
           BlocProvider(
             create: (_) => BluetoothCubit(adapter ?? FakeBleAdapter()),
           ),
@@ -539,8 +542,22 @@ void main() {
     expect(find.byKey(const Key('add_camera_button')), findsNothing);
   });
 
-  group('leaving', () {
-    testWidgets('while connected, offers to put the camera to sleep', (
+  group('leaving and coming back', () {
+    /// The app-wide connection holder, as the screen sees it.
+    ActiveSessionCubit activeOf(WidgetTester tester) =>
+        tester.element(find.text('open')).read<ActiveSessionCubit>();
+
+    /// Opens another camera's screen from the launcher page.
+    Future<void> openOther(WidgetTester tester, String id, String name) async {
+      Navigator.of(tester.element(find.text('open'))).push(
+        MaterialPageRoute<void>(
+          builder: (_) => ConfigurationScreen(cameraId: id, name: name),
+        ),
+      );
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('leaving keeps the connection, without asking anything', (
       tester,
     ) async {
       final service = FakeCameraService(delay: Duration.zero);
@@ -548,34 +565,37 @@ void main() {
 
       await tester.pageBack();
       await tester.pumpAndSettle();
-      expect(find.text('Put the camera to sleep?'), findsOneWidget);
-
-      await tester.tap(find.byKey(const Key('sleep_and_leave_button')));
-      await tester.pumpAndSettle();
 
       expect(find.byType(ConfigurationScreen), findsNothing);
-      expect(service.connections.single.commands, ['SLEEP']);
-    });
-
-    testWidgets('"Leave awake" leaves without sleeping, but disconnects', (
-      tester,
-    ) async {
-      final service = FakeCameraService(delay: Duration.zero);
-      await pumpConfigurationScreen(tester, service: service);
-
-      await tester.pageBack();
-      await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const Key('leave_awake_button')));
-      await tester.pumpAndSettle();
-
-      expect(find.byType(ConfigurationScreen), findsNothing);
+      expect(find.byType(AlertDialog), findsNothing);
+      expect(service.connections.single.closed, isFalse);
       expect(service.connections.single.commands, isEmpty);
-      expect(service.connections.single.closed, isTrue);
+      expect(activeOf(tester).state?.state.isConnected, isTrue);
     });
 
-    testWidgets('"Leave awake" with the live view open turns Wi-Fi off first', (
-      tester,
-    ) async {
+    testWidgets('coming back reuses the connection', (tester) async {
+      final service = FakeCameraService(
+        delay: Duration.zero,
+        config: _cameraConfig,
+      );
+      await pumpConfigurationScreen(tester, service: service);
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('open'));
+      await tester.pumpAndSettle();
+
+      expect(phaseText(tester).data, 'Connected');
+      expect(service.connections, hasLength(1), reason: 'no new connection');
+      expect(
+        find.text('Recording length: 20 s'),
+        findsOneWidget,
+        reason: "the camera's config, from the session",
+      );
+    });
+
+    testWidgets('leaving with the live view open turns Wi-Fi off, stays '
+        'connected', (tester) async {
       final service = FakeCameraService(
         delay: Duration.zero,
         statusInterval: const Duration(hours: 1),
@@ -590,8 +610,6 @@ void main() {
       await pumpFor(tester, const Duration(seconds: 1));
 
       await tester.pageBack();
-      await pumpFor(tester, const Duration(milliseconds: 500));
-      await tester.tap(find.byKey(const Key('leave_awake_button')));
       await pumpFor(tester, const Duration(seconds: 1));
 
       expect(find.byType(ConfigurationScreen), findsNothing);
@@ -599,36 +617,108 @@ void main() {
         'ENABLE_WIFI',
         'DISABLE_WIFI',
       ]);
-      expect(service.connections.single.closed, isTrue);
+      expect(service.connections.single.closed, isFalse);
       expect(client.openStreams, 0);
     });
 
-    testWidgets('dismissing the question stays on the screen', (tester) async {
-      await pumpConfigurationScreen(tester);
-
-      await tester.pageBack();
-      await tester.pumpAndSettle();
-      await tester.tapAt(const Offset(5, 5)); // outside the dialog
-      await tester.pumpAndSettle();
-
-      expect(find.byType(ConfigurationScreen), findsOneWidget);
-      expect(phaseText(tester).data, 'Connected');
-    });
-
-    testWidgets('while not connected, just leaves', (tester) async {
+    testWidgets('leaving a camera found nearby disconnects it', (tester) async {
+      final service = FakeCameraService(delay: Duration.zero);
       await pumpConfigurationScreen(
         tester,
-        service: FakeCameraService(
-          delay: Duration.zero,
-          unreachable: {_savedId},
-        ),
+        service: service,
+        cameraId: 'AA:BB:CC:00:00:09',
+        name: 'CT-0009',
       );
 
       await tester.pageBack();
       await tester.pumpAndSettle();
 
-      expect(find.text('Put the camera to sleep?'), findsNothing);
-      expect(find.byType(ConfigurationScreen), findsNothing);
+      expect(service.connections.single.closed, isTrue);
+      expect(activeOf(tester).state, isNull);
+    });
+
+    testWidgets('a nearby camera added before leaving stays connected', (
+      tester,
+    ) async {
+      final service = FakeCameraService(delay: Duration.zero);
+      await pumpConfigurationScreen(
+        tester,
+        service: service,
+        cameraId: 'AA:BB:CC:00:00:09',
+        name: 'CT-0009',
+      );
+      await tester.tap(find.byKey(const Key('add_camera_button')));
+      await tester.pump();
+
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+
+      expect(service.connections.single.closed, isFalse);
+    });
+
+    testWidgets("another camera's connection isn't taken over by opening", (
+      tester,
+    ) async {
+      final service = FakeCameraService(delay: Duration.zero);
+      await pumpConfigurationScreen(tester, service: service); // Camera 1
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      final two = FakeCameraService.sampleCameras()[1];
+
+      await openOther(tester, two.id, two.name);
+
+      expect(phaseText(tester).data, 'Not connected');
+      expect(
+        find.text('Camera 1 is connected. Connecting here disconnects it.'),
+        findsOneWidget,
+      );
+      expect(service.connections, hasLength(1));
+      expect(service.connections.single.closed, isFalse);
+    });
+
+    testWidgets('Connect takes over from the other camera', (tester) async {
+      final service = FakeCameraService(
+        delay: Duration.zero,
+        config: _cameraConfig,
+      );
+      final cameras = await pumpConfigurationScreen(tester, service: service);
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      final two = FakeCameraService.sampleCameras()[1];
+      await openOther(tester, two.id, two.name);
+
+      await tester.tap(find.byKey(const Key('connect_button')));
+      await tester.pumpAndSettle();
+
+      expect(phaseText(tester).data, 'Connected');
+      expect(find.byKey(const Key('connection_notice')), findsNothing);
+      expect(service.connections, hasLength(2));
+      expect(service.connections.first.closed, isTrue);
+      expect(service.connections.last.cameraId, two.id);
+      expect(
+        find.text('Recording length: 20 s'),
+        findsOneWidget,
+        reason: "the new camera's config arrived",
+      );
+      final one = (cameras.state as CamerasLoaded).byId(_savedId)!;
+      expect(one.status?.isOnline, isFalse, reason: 'Camera 1 is offline');
+    });
+
+    testWidgets('no notice once the other camera is no longer connected', (
+      tester,
+    ) async {
+      final service = FakeCameraService(delay: Duration.zero);
+      await pumpConfigurationScreen(tester, service: service);
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      final two = FakeCameraService.sampleCameras()[1];
+      await openOther(tester, two.id, two.name);
+      expect(find.byKey(const Key('connection_notice')), findsOneWidget);
+
+      await service.connections.single.loseConnection();
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const Key('connection_notice')), findsNothing);
     });
   });
 

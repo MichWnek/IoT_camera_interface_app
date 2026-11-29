@@ -7,6 +7,7 @@ import 'package:camera_trap_app/data/fake/fake_camera_service.dart';
 import 'package:camera_trap_app/data/models/camera_trap.dart';
 import 'package:camera_trap_app/features/configuration/view/configuration_screen.dart';
 import 'package:camera_trap_app/features/nearby/view/nearby_devices_screen.dart';
+import 'package:camera_trap_app/state/active_session_cubit.dart';
 import 'package:camera_trap_app/state/bluetooth_cubit.dart';
 import 'package:camera_trap_app/state/cameras_cubit.dart';
 import 'package:flutter/material.dart';
@@ -20,13 +21,12 @@ Future<void> pumpNearby(
   FakeBleAdapter adapter, {
   List<CameraTrap> saved = const [],
 }) async {
+  final service = FakeCameraService(delay: Duration.zero);
   await tester.pumpWidget(
     MultiRepositoryProvider(
       providers: [
         RepositoryProvider<BleAdapter>.value(value: adapter),
-        RepositoryProvider<CameraService>.value(
-          value: FakeCameraService(delay: Duration.zero),
-        ),
+        RepositoryProvider<CameraService>.value(value: service),
       ],
       child: MultiBlocProvider(
         providers: [
@@ -34,6 +34,12 @@ Future<void> pumpNearby(
           BlocProvider(
             create: (_) =>
                 CamerasCubit(InMemoryCameraRepository(saved))..load(),
+          ),
+          BlocProvider(
+            create: (context) => ActiveSessionCubit(
+              service: service,
+              cameras: context.read<CamerasCubit>(),
+            ),
           ),
         ],
         child: const MaterialApp(home: NearbyDevicesScreen()),

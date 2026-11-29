@@ -56,10 +56,13 @@ class ActiveSessionCubit extends Cubit<CameraSessionCubit?> {
   Future<void> disconnect() async {
     final session = state;
     if (session == null) return;
-    await _watching?.cancel();
+    final watching = _watching;
     _watching = null;
     emit(null);
-    await _end(session);
+    // Started before anything is awaited, as in [close].
+    final ending = _end(session);
+    await watching?.cancel();
+    await ending;
   }
 
   void _watch(CameraSessionCubit session) {
@@ -84,16 +87,26 @@ class ActiveSessionCubit extends Cubit<CameraSessionCubit?> {
 
   /// Closing a session ends its connection without emitting a disconnected
   /// state, so the camera is marked offline here.
+  ///
+  /// Marked first, synchronously: when the app shuts down, [CamerasCubit]
+  /// is closed right after this cubit and can't take changes any more.
   Future<void> _end(CameraSessionCubit session) async {
+    final offline = _cameras.isClosed
+        ? null
+        : _cameras.markOffline(session.cameraId);
     await session.close();
-    await _cameras.markOffline(session.cameraId);
+    await offline;
   }
 
   @override
   Future<void> close() async {
-    await _watching?.cancel();
     final session = state;
-    if (session != null) await _end(session);
+    // Started before anything is awaited: closing the connection then
+    // happens right away, when the app (or a test) tears down, rather than
+    // a moment later.
+    final ending = session == null ? null : _end(session);
+    await _watching?.cancel();
+    await ending;
     return super.close();
   }
 }

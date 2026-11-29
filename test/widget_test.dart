@@ -86,10 +86,13 @@ void main() {
     );
   });
 
-  testWidgets('Tapping a camera connects to it; its status is kept after '
-      'leaving', (WidgetTester tester) async {
+  testWidgets('Tapping a camera connects to it; it stays connected after '
+      'leaving, with its live status on the dashboard', (
+    WidgetTester tester,
+  ) async {
     await tester.pumpWidget(testApp());
     await tester.pumpAndSettle();
+    expect(find.byIcon(Icons.bluetooth_connected), findsNothing);
 
     await tester.tap(find.text('Camera 1'));
     await tester.pumpAndSettle();
@@ -101,22 +104,21 @@ void main() {
 
     await tester.pageBack();
     await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const Key('leave_awake_button')));
-    await tester.pumpAndSettle();
 
     expect(find.byType(ConfigurationScreen), findsNothing);
-    // The exact battery depends on how many 2 s ticks passed while the
-    // dialog was open; what matters is that it's newer than the saved 67%.
-    expect(find.text('Battery: 67%'), findsNothing, reason: 'status kept');
+    expect(find.byType(AlertDialog), findsNothing, reason: 'no questions');
+    expect(find.text('Battery: 66%'), findsOneWidget, reason: 'live status');
     expect(
       find.byIcon(Icons.bluetooth_connected),
-      findsNothing,
-      reason: 'no longer shown as connected',
+      findsOneWidget,
+      reason: 'still connected',
     );
+
+    await tester.pump(const Duration(seconds: 2));
     expect(
-      find.textContaining('Last seen'),
-      findsNWidgets(2),
-      reason: 'Camera 1 now has a last seen time too',
+      find.text('Battery: 65%'),
+      findsOneWidget,
+      reason: 'updates keep coming on the dashboard',
     );
   });
 

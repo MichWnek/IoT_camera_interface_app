@@ -14,6 +14,7 @@ class ConnectionPanel extends StatelessWidget {
     required this.onSleep,
     this.wakeIntervalMinutes,
     this.bluetoothProblem,
+    this.notice,
   });
 
   final CameraSessionState session;
@@ -26,6 +27,10 @@ class ConnectionPanel extends StatelessWidget {
 
   /// From the last known configuration, to say how long waiting may take.
   final int? wakeIntervalMinutes;
+
+  /// Something to know before connecting, e.g. that another camera's
+  /// connection will end.
+  final String? notice;
 
   String get _searchHint {
     const wave =
@@ -127,6 +132,16 @@ class ConnectionPanel extends StatelessWidget {
             if (detail != null) ...[
               const SizedBox(height: 8),
               Text(detail, style: text.bodyMedium),
+            ],
+            if (notice != null && !session.isConnected) ...[
+              const SizedBox(height: 8),
+              Text(
+                notice!,
+                key: const Key('connection_notice'),
+                style: text.bodyMedium?.copyWith(
+                  color: colors.onSurfaceVariant,
+                ),
+              ),
             ],
           ],
         ),

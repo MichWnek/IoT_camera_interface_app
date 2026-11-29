@@ -5,9 +5,16 @@ import 'package:flutter/services.dart';
 /// How to connect the phone to the camera's Wi-Fi, with the network name
 /// and password ready to copy.
 class WifiInstructions extends StatelessWidget {
-  const WifiInstructions({super.key, required this.access});
+  const WifiInstructions({
+    super.key,
+    required this.access,
+    required this.onOpenSettings,
+  });
 
   final WifiAccess access;
+
+  /// Opens the phone's Wi-Fi settings.
+  final VoidCallback onOpenSettings;
 
   @override
   Widget build(BuildContext context) {
@@ -20,7 +27,6 @@ class WifiInstructions extends StatelessWidget {
             'Choose ${access.ssid} and enter the password.',
             'If the phone says the network has no internet, choose to stay '
                 'connected.',
-            'Turn mobile data off, or the phone may keep using it instead.',
             'Come back here. The video starts by itself.',
           ]
         : [
@@ -67,6 +73,16 @@ class WifiInstructions extends StatelessWidget {
                   ],
                 ),
               ),
+            const SizedBox(height: 12),
+            Align(
+              alignment: Alignment.centerLeft,
+              child: OutlinedButton.icon(
+                key: const Key('open_wifi_settings'),
+                onPressed: onOpenSettings,
+                icon: const Icon(Icons.wifi),
+                label: const Text('Open Wi-Fi settings'),
+              ),
+            ),
           ],
         ),
       ),

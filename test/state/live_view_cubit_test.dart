@@ -1,16 +1,24 @@
 import 'dart:async';
-import 'dart:typed_data';
 
 import 'package:camera_trap_app/data/camera/camera_protocol.dart';
 import 'package:camera_trap_app/data/fake/fake_camera_service.dart';
 import 'package:camera_trap_app/data/models/wifi_access.dart';
 import 'package:camera_trap_app/data/stream/camera_stream_client.dart';
 import 'package:camera_trap_app/state/live_view_cubit.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+
+import '../fakes/fake_wifi_network.dart';
 
 /// A stream client the test drives by hand: it decides when the camera
 /// becomes reachable, and sends pictures, errors and the end itself.
 class ControlledStreamClient implements CameraStreamClient {
+  ControlledStreamClient({List<String>? log}) : log = log ?? [];
+
+  /// Gets `reachable?` for every [isReachable], to see the order of calls
+  /// across fakes.
+  final List<String> log;
+
   /// [isReachable] says no this many times first.
   int unreachableChecks = 0;
   int reachChecks = 0;
@@ -21,8 +29,10 @@ class ControlledStreamClient implements CameraStreamClient {
   int cancels = 0;
 
   @override
-  Future<bool> isReachable(WifiAccess access) async =>
-      ++reachChecks > unreachableChecks;
+  Future<bool> isReachable(WifiAccess access) async {
+    log.add('reachable?');
+    return ++reachChecks > unreachableChecks;
+  }
 
   @override
   Stream<Uint8List> frames(WifiAccess access) {
@@ -72,10 +82,20 @@ void main() {
 
   late ControlledStreamClient client;
   late FakeWifiCommands wifi;
+  late FakeWifiNetwork network;
+
+  /// The stream client's and the network's calls, in order.
+  late List<String> calls;
+
+  /// Only the network's.
+  List<String> networkCalls() =>
+      calls.where((call) => call != 'reachable?').toList();
 
   setUp(() {
-    client = ControlledStreamClient();
+    calls = [];
+    client = ControlledStreamClient(log: calls);
     wifi = FakeWifiCommands();
+    network = FakeWifiNetwork(log: calls);
   });
 
   LiveViewCubit cubit({Duration networkTimeout = const Duration(seconds: 1)}) =>
@@ -83,6 +103,7 @@ void main() {
         enableWifi: wifi.enable,
         disableWifi: wifi.disable,
         client: client,
+        network: network,
         pollInterval: const Duration(milliseconds: 10),
         networkTimeout: networkTimeout,
       );
@@ -318,6 +339,73 @@ void main() {
 
     expect(client.cancels, 1);
     expect(client.framesCalls, 2);
+    await live.close();
+  });
+
+  group('the camera\'s Wi-Fi as the phone\'s network', () {
+    test('is used once Wi-Fi is on, before checking for the camera', () async {
+      client.unreachableChecks = 1;
+      final live = cubit();
+
+      await live.start();
+
+      expect(calls, ['bind', 'reachable?', 'reachable?']);
+      await live.close();
+    });
+
+    test('is not used when Wi-Fi did not come on', () async {
+      wifi.enableError = TimeoutException('no reply');
+      final live = cubit();
+
+      await live.start();
+      await live.close();
+
+      expect(networkCalls(), isEmpty);
+    });
+
+    test('is used only once across retries', () async {
+      final live = cubit();
+      await live.start();
+
+      await live.retry();
+      await live.retry();
+
+      expect(networkCalls(), ['bind']);
+      await live.close();
+    });
+
+    test('failing to use it still tries the video', () async {
+      network.bindError = PlatformException(code: 'denied');
+      final live = cubit();
+
+      await live.start();
+
+      expect(live.state.phase, LiveViewPhase.starting);
+      await live.close();
+    });
+
+    test('is released when closing', () async {
+      final live = cubit();
+      await live.start();
+
+      await live.close();
+
+      expect(networkCalls(), ['bind', 'unbind']);
+    });
+
+    test('is not released when it was never used', () async {
+      await cubit().close();
+
+      expect(networkCalls(), isEmpty);
+    });
+  });
+
+  test('openWifiSettings opens the phone\'s settings', () async {
+    final live = cubit();
+
+    await live.openWifiSettings();
+
+    expect(networkCalls(), ['openSettings']);
     await live.close();
   });
 

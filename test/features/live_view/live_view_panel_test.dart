@@ -1,6 +1,7 @@
 import 'package:camera_trap_app/data/fake/fake_camera_service.dart';
 import 'package:camera_trap_app/data/fake/fake_camera_stream_client.dart';
 import 'package:camera_trap_app/data/stream/camera_stream_client.dart';
+import 'package:camera_trap_app/data/stream/wifi_network.dart';
 import 'package:camera_trap_app/features/live_view/widgets/live_view_panel.dart';
 import 'package:camera_trap_app/state/camera_session_cubit.dart';
 import 'package:camera_trap_app/state/live_view_cubit.dart';
@@ -8,6 +9,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
+
+import '../../fakes/fake_wifi_network.dart';
 
 const _cameraId = 'cam';
 final _ssid = FakeCameraService.wifi.ssid;
@@ -30,6 +33,7 @@ Future<CameraSessionCubit> _pumpPanel(
   WidgetTester tester, {
   required FakeCameraService service,
   required CameraStreamClient client,
+  WifiNetwork? network,
   bool connect = true,
 }) async {
   tester.view.physicalSize = const Size(800, 2400);
@@ -38,8 +42,13 @@ Future<CameraSessionCubit> _pumpPanel(
 
   final session = CameraSessionCubit(service, _cameraId);
   await tester.pumpWidget(
-    RepositoryProvider<CameraStreamClient>.value(
-      value: client,
+    MultiRepositoryProvider(
+      providers: [
+        RepositoryProvider<CameraStreamClient>.value(value: client),
+        RepositoryProvider<WifiNetwork>.value(
+          value: network ?? FakeWifiNetwork(),
+        ),
+      ],
       child: BlocProvider.value(
         value: session,
         child: MaterialApp(
@@ -121,8 +130,32 @@ void main() {
     expect(find.text(_ssid), findsOneWidget);
     expect(find.text('camtrap123'), findsOneWidget);
     expect(find.textContaining('stay connected'), findsOneWidget);
+    expect(
+      find.textContaining('mobile data'),
+      findsNothing,
+      reason: 'the app uses the camera\'s Wi-Fi itself',
+    );
     expect(find.textContaining('Waiting for the phone to join'), findsOne);
     expect(_video, findsNothing);
+    await _end(tester, session);
+  });
+
+  testWidgets('Open Wi-Fi settings opens the phone\'s settings', (
+    tester,
+  ) async {
+    final network = FakeWifiNetwork();
+    final session = await _pumpPanel(
+      tester,
+      service: _service(),
+      client: FakeCameraStreamClient(reachableAfter: 1000000),
+      network: network,
+    );
+    await _toggle(tester);
+
+    await tester.tap(find.byKey(const Key('open_wifi_settings')));
+    await tester.pump();
+
+    expect(network.log, ['bind', 'openSettings']);
     await _end(tester, session);
   });
 
@@ -173,12 +206,17 @@ void main() {
     await _end(tester, session);
   });
 
-  testWidgets('closing turns the camera\'s Wi-Fi off and hangs up', (
-    tester,
-  ) async {
+  testWidgets('closing turns the camera\'s Wi-Fi off, hangs up and lets the '
+      'phone pick its network again', (tester) async {
     final service = _service();
     final client = FakeCameraStreamClient();
-    final session = await _pumpPanel(tester, service: service, client: client);
+    final network = FakeWifiNetwork();
+    final session = await _pumpPanel(
+      tester,
+      service: service,
+      client: client,
+      network: network,
+    );
     await _toggle(tester);
 
     await _toggle(tester);
@@ -186,6 +224,7 @@ void main() {
     expect(_video, findsNothing);
     expect(service.connections.last.commands, ['ENABLE_WIFI', 'DISABLE_WIFI']);
     expect(client.openStreams, 0);
+    expect(network.log, ['bind', 'unbind']);
     expect(find.text('Turns on the camera’s Wi-Fi'), findsOneWidget);
     await _end(tester, session);
   });

@@ -1,4 +1,5 @@
 import 'package:camera_trap_app/data/stream/camera_stream_client.dart';
+import 'package:camera_trap_app/data/stream/wifi_network.dart';
 import 'package:camera_trap_app/features/live_view/widgets/mjpeg_view.dart';
 import 'package:camera_trap_app/features/live_view/widgets/wifi_instructions.dart';
 import 'package:camera_trap_app/state/camera_session_cubit.dart';
@@ -74,6 +75,7 @@ class _LiveViewPanelState extends State<LiveViewPanel> {
                   enableWifi: session.enableWifi,
                   disableWifi: session.disableWifi,
                   client: context.read<CameraStreamClient>(),
+                  network: context.read<WifiNetwork>(),
                 )..start();
               },
               child: const _LiveViewContent(),
@@ -117,7 +119,11 @@ class _LiveViewContent extends StatelessWidget {
             const _Progress('Turning on the camera’s Wi-Fi…'),
           ],
           LiveViewPhase.waitingForNetwork => [
-            if (access != null) WifiInstructions(access: access),
+            if (access != null)
+              WifiInstructions(
+                access: access,
+                onOpenSettings: live.openWifiSettings,
+              ),
             const SizedBox(height: 16),
             _Progress('Waiting for the phone to join ${access?.ssid}…'),
           ],
@@ -147,7 +153,10 @@ class _LiveViewContent extends StatelessWidget {
             // (any more), so the details stay at hand.
             if (access != null) ...[
               const SizedBox(height: 16),
-              WifiInstructions(access: access),
+              WifiInstructions(
+                access: access,
+                onOpenSettings: live.openWifiSettings,
+              ),
             ],
           ],
         },

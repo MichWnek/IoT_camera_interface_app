@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:camera_trap_app/data/camera/camera_protocol.dart';
 import 'package:camera_trap_app/data/models/wifi_access.dart';
 import 'package:camera_trap_app/data/stream/camera_stream_client.dart';
+import 'package:camera_trap_app/data/stream/wifi_network.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 
@@ -59,11 +60,13 @@ class LiveViewState {
 /// Call [start] once after creating it.
 class LiveViewCubit extends Cubit<LiveViewState> {
   /// [enableWifi] and [disableWifi] go to the camera over Bluetooth:
-  /// pass `CameraSessionCubit`'s.
+  /// pass `CameraSessionCubit`'s. [network] makes the phone use the
+  /// camera's Wi-Fi, which has no internet, while the cubit is open.
   LiveViewCubit({
     required this._enableWifi,
     required this._disableWifi,
     required this._client,
+    required this._network,
     this.pollInterval = const Duration(seconds: 2),
     this.networkTimeout = const Duration(minutes: 3),
   }) : super(const LiveViewState());
@@ -71,6 +74,7 @@ class LiveViewCubit extends Cubit<LiveViewState> {
   final Future<WifiAccess> Function() _enableWifi;
   final Future<void> Function() _disableWifi;
   final CameraStreamClient _client;
+  final WifiNetwork _network;
 
   /// How often to check whether the phone has joined the camera's network.
   final Duration pollInterval;
@@ -93,6 +97,9 @@ class LiveViewCubit extends Cubit<LiveViewState> {
 
   /// Whether Wi-Fi was asked for, so [close] turns it off again.
   bool _wifiRequested = false;
+
+  /// Whether the app's traffic was tied to Wi-Fi, so [close] undoes it.
+  bool _bound = false;
 
   /// Bumped by every [start], [retry] and [close]: work from an older
   /// attempt sees it changed and stops.
@@ -132,7 +139,26 @@ class LiveViewCubit extends Cubit<LiveViewState> {
       return;
     }
     if (attempt != _attempt) return;
+    await _bind();
+    if (attempt != _attempt) return;
     await _connect(access, attempt);
+  }
+
+  /// Opens the phone's Wi-Fi settings, to join the camera's network.
+  Future<void> openWifiSettings() => _network.openSettings();
+
+  /// Before checking whether the camera can be reached: otherwise, with
+  /// mobile data on, the checks would go over mobile data and never get
+  /// there.
+  Future<void> _bind() async {
+    if (_bound) return;
+    _bound = true;
+    try {
+      await _network.bind();
+    } catch (error) {
+      // Not fatal: with mobile data off, the video works without it.
+      debugPrint('Live view: could not use the camera’s Wi-Fi: $error');
+    }
   }
 
   /// After a failure: back to waiting for the network, or to turning Wi-Fi
@@ -261,6 +287,13 @@ class LiveViewCubit extends Cubit<LiveViewState> {
     _begin();
     await super.close();
     await _frames.close();
+    if (_bound) {
+      try {
+        await _network.unbind();
+      } catch (error) {
+        debugPrint('Live view: could not release the Wi-Fi: $error');
+      }
+    }
     if (_wifiRequested) {
       try {
         // The Bluetooth connection sends commands one at a time, in order,

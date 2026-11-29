@@ -20,6 +20,12 @@
          for the Flutter tools; release builds need it here. -->
     <uses-permission android:name="android.permission.INTERNET" />
 
+    <!-- Live view: tying the app's traffic to the camera's Wi-Fi, which has
+         no internet (MainActivity.bindToWifi). Normal permissions: granted
+         at install, nothing for the user to approve. -->
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.CHANGE_NETWORK_STATE" />
+
     <!-- The app still installs on phones without BLE; it says so on screen. -->
     <uses-feature android:name="android.hardware.bluetooth_le"
         android:required="false" />

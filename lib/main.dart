@@ -6,6 +6,7 @@ import 'package:camera_trap_app/data/camera_repository.dart';
 import 'package:camera_trap_app/data/fake/fake_camera_service.dart';
 import 'package:camera_trap_app/data/fake/fake_camera_stream_client.dart';
 import 'package:camera_trap_app/data/stream/camera_stream_client.dart';
+import 'package:camera_trap_app/data/stream/wifi_network.dart';
 import 'package:camera_trap_app/data/database/app_database.dart';
 import 'package:camera_trap_app/data/database/camera_database_repository.dart';
 import 'package:camera_trap_app/data/database/sqlite_camera_repository.dart';
@@ -35,6 +36,9 @@ Future<void> main() async {
       streamClient: useFakeCameras
           ? FakeCameraStreamClient()
           : HttpCameraStreamClient(),
+      wifiNetwork: useFakeCameras
+          ? const NoopWifiNetwork()
+          : const PlatformWifiNetwork(),
     ),
   );
 }

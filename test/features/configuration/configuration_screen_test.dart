@@ -6,6 +6,7 @@ import 'package:camera_trap_app/data/fake/fake_camera_stream_client.dart';
 import 'package:camera_trap_app/data/models/camera_config.dart';
 import 'package:camera_trap_app/data/models/camera_event.dart';
 import 'package:camera_trap_app/data/stream/camera_stream_client.dart';
+import 'package:camera_trap_app/data/stream/wifi_network.dart';
 import 'package:camera_trap_app/features/configuration/view/configuration_screen.dart';
 import 'package:camera_trap_app/features/configuration/widgets/config_panel.dart';
 import 'package:camera_trap_app/state/bluetooth_cubit.dart';
@@ -16,6 +17,7 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import '../../fakes/fake_ble_adapter.dart';
+import '../../fakes/fake_wifi_network.dart';
 
 final _savedId = FakeCameraService.sampleCameras().first.id; // "Camera 1"
 
@@ -33,6 +35,7 @@ Future<CamerasCubit> pumpConfigurationScreen(
   String? cameraId,
   String name = 'Camera 1',
   CameraStreamClient? streamClient,
+  WifiNetwork? wifiNetwork,
 }) async {
   // Tall enough that the whole screen is built: ListView only builds what
   // is visible, and the buttons are at the bottom.
@@ -53,6 +56,9 @@ Future<CamerasCubit> pumpConfigurationScreen(
         ),
         RepositoryProvider<CameraStreamClient>.value(
           value: streamClient ?? FakeCameraStreamClient(),
+        ),
+        RepositoryProvider<WifiNetwork>.value(
+          value: wifiNetwork ?? FakeWifiNetwork(),
         ),
       ],
       child: MultiBlocProvider(

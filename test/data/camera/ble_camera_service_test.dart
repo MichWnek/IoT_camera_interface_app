@@ -223,6 +223,68 @@ void main() {
 
       gate.complete();
     });
+
+    test('enableWifi sends ENABLE_WIFI and returns how to connect', () async {
+      final access = await connection.enableWifi();
+
+      expect(firmware.commands, ['ENABLE_WIFI']);
+      expect(access.ssid, 'CamTrap-A1B2');
+      expect(access.password, 'camtrap123');
+      expect(access.streamUri, Uri.parse('http://192.168.4.1:81/stream'));
+    });
+
+    test('enableWifi waits longer than other commands', () async {
+      // The camera module powers on first, which takes seconds.
+      firmware.silent.add('ENABLE_WIFI');
+      final access = connection.enableWifi();
+      await Future<void>.delayed(service.commandTimeout * 2);
+      firmware.wifiOn = true;
+      firmware.reply(
+        '{"cmd":"ENABLE_WIFI","ok":1,"wifi":1,"mode":"ap",'
+        '"ssid":"CamTrap-A1B2","pass":"camtrap123","ip":"192.168.4.1",'
+        '"url":"http://192.168.4.1:81/stream"}',
+      );
+
+      expect((await access).ip, '192.168.4.1');
+    });
+
+    test('enableWifi throws with the camera\'s reason when refused', () async {
+      firmware.refuse['ENABLE_WIFI'] = 'softAP start failed';
+
+      await expectLater(
+        connection.enableWifi(),
+        throwsA(
+          isA<CameraCommandException>()
+              .having((e) => e.command, 'command', 'ENABLE_WIFI')
+              .having((e) => e.message, 'message', 'softAP start failed'),
+        ),
+      );
+    });
+
+    test('enableWifi throws when the reply says Wi-Fi is off', () async {
+      firmware.silent.add('ENABLE_WIFI');
+      final access = connection.enableWifi();
+      await Future<void>.delayed(Duration.zero);
+      firmware.reply('{"cmd":"ENABLE_WIFI","ok":1,"wifi":0}');
+
+      await expectLater(access, throwsA(isA<CameraCommandException>()));
+    });
+
+    test('disableWifi sends DISABLE_WIFI', () async {
+      await connection.enableWifi();
+      await connection.disableWifi();
+
+      expect(firmware.commands, ['ENABLE_WIFI', 'DISABLE_WIFI']);
+      expect(firmware.wifiOn, isFalse);
+    });
+
+    test('wifiInfo gives null while off, the access while on', () async {
+      expect(await connection.wifiInfo(), isNull);
+
+      final enabled = await connection.enableWifi();
+
+      expect(await connection.wifiInfo(), enabled);
+    });
   });
 
   group('notifications', () {

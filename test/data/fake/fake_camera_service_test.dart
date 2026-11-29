@@ -108,6 +108,38 @@ void main() {
     await connection.close();
   });
 
+  test('enableWifi turns Wi-Fi on in the status, disableWifi off', () async {
+    final service = FakeCameraService(delay: Duration.zero);
+    final connection = await service.connect('a');
+    final statuses = <DeviceStatus>[];
+    final subscription = connection.status.listen(statuses.add);
+
+    expect(await connection.enableWifi(), FakeCameraService.wifi);
+    expect(await connection.wifiInfo(), FakeCameraService.wifi);
+    await connection.disableWifi();
+    expect(await connection.wifiInfo(), isNull);
+
+    await pumpEventQueue();
+    expect(statuses.map((s) => s.wifiOn), [true, false]);
+    expect(service.connections.last.commands, ['ENABLE_WIFI', 'DISABLE_WIFI']);
+    await subscription.cancel();
+    await connection.close();
+  });
+
+  test('enableWifi is refused when set to', () async {
+    final connection = await FakeCameraService(
+      delay: Duration.zero,
+      failWifi: true,
+    ).connect('a');
+
+    await expectLater(
+      connection.enableWifi(),
+      throwsA(isA<CameraCommandException>()),
+    );
+    expect(await connection.wifiInfo(), isNull);
+    await connection.close();
+  });
+
   test('commands after closing fail', () async {
     final connection = await FakeCameraService(delay: Duration.zero)
         .connect('a');

@@ -2,6 +2,7 @@ import 'package:camera_trap_app/data/database/app_database.dart';
 import 'package:camera_trap_app/data/database/camera_database_repository.dart';
 import 'package:camera_trap_app/data/database/sqlite_camera_repository.dart';
 import 'package:camera_trap_app/data/models/camera_config.dart';
+import 'package:camera_trap_app/data/models/camera_location.dart';
 import 'package:camera_trap_app/data/models/camera_trap.dart';
 import 'package:camera_trap_app/data/models/device_status.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -86,6 +87,40 @@ void main() {
     final loaded = (await repository.loadCameras()).single;
     expect(loaded.name, 'North ridge');
     expect(loaded.config, customConfig);
+  });
+
+  test('a stored location loads back', () async {
+    final camera = north.copyWith(
+      location: CameraLocation(
+        latitude: 50.0647,
+        longitude: 19.9450,
+        // Whole milliseconds: that's what the database keeps.
+        updatedAt: DateTime.fromMillisecondsSinceEpoch(1764000000000),
+      ),
+    );
+
+    await repository.saveCamera(camera);
+
+    expect(await repository.loadCameras(), [camera]);
+  });
+
+  test('saving a camera without location keeps the stored one', () async {
+    const location = CameraLocation(latitude: 50.0647, longitude: 19.9450);
+    await repository.saveCamera(north.copyWith(location: location));
+
+    // A status update from a session that knows nothing about the location.
+    await repository.saveCamera(
+      CameraTrap(
+        id: north.id,
+        name: north.name,
+        bleMac: north.bleMac,
+        status: const DeviceStatus(batteryPercent: 40),
+      ),
+    );
+
+    final loaded = (await repository.loadCameras()).single;
+    expect(loaded.status?.batteryPercent, 40);
+    expect(loaded.location, location);
   });
 
   test('deleting removes only that camera', () async {

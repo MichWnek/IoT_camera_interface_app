@@ -1,6 +1,7 @@
 import 'package:bloc_test/bloc_test.dart';
 import 'package:camera_trap_app/data/camera_repository.dart';
 import 'package:camera_trap_app/data/models/camera_config.dart';
+import 'package:camera_trap_app/data/models/camera_location.dart';
 import 'package:camera_trap_app/data/models/camera_trap.dart';
 import 'package:camera_trap_app/data/models/device_status.dart';
 import 'package:camera_trap_app/state/cameras_cubit.dart';
@@ -126,6 +127,42 @@ void main() {
     await cubit.recordConfig('2', config);
 
     expect(stateOf(cubit).byId('2')!.config, config);
+  });
+
+  test('recordLocation stores the location, and saves it', () async {
+    final cubit = await loaded();
+    const location = CameraLocation(latitude: 50.06, longitude: 19.94);
+
+    await cubit.recordLocation('2', location);
+
+    expect(stateOf(cubit).byId('2')!.location, location);
+    expect(stateOf(cubit).byId('1')!.location, isNull);
+    expect(repository.saved.single.location, location);
+  });
+
+  test('recordLocation replaces an earlier location', () async {
+    final cubit = await loaded();
+    const first = CameraLocation(latitude: 50.06, longitude: 19.94);
+    const second = CameraLocation(latitude: 50.07, longitude: 19.95);
+    await cubit.recordLocation('2', first);
+
+    await cubit.recordLocation('2', second);
+
+    expect(stateOf(cubit).byId('2')!.location, second);
+    expect(repository.saved.last.location, second);
+  });
+
+  test('recordLocation ignores cameras that are not saved', () async {
+    final cubit = await loaded();
+    final before = cubit.state;
+
+    await cubit.recordLocation(
+      'unknown',
+      const CameraLocation(latitude: 50, longitude: 19),
+    );
+
+    expect(cubit.state, before);
+    expect(repository.saved, isEmpty);
   });
 
   test('cameras that are not saved are ignored', () async {

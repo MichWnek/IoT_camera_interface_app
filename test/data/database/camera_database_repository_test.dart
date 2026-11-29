@@ -3,6 +3,7 @@ import 'package:camera_trap_app/data/database/camera_database_repository.dart';
 import 'package:camera_trap_app/data/database/camera_record.dart';
 import 'package:camera_trap_app/data/database/sqlite_settings_repository.dart';
 import 'package:camera_trap_app/data/models/camera_config.dart';
+import 'package:camera_trap_app/data/models/camera_location.dart';
 import 'package:camera_trap_app/data/models/camera_trap.dart';
 import 'package:camera_trap_app/data/models/device_status.dart';
 import 'package:camera_trap_app/data/models/theme_preference.dart';
@@ -71,7 +72,15 @@ void main() {
         expect(loaded, isNotNull);
         expect(
           loaded!.toCameraTrap(),
-          equals(trap.copyWith(config: customConfig)),
+          equals(
+            trap.copyWith(
+              config: customConfig,
+              location: const CameraLocation(
+                latitude: 50.0647,
+                longitude: 19.9450,
+              ),
+            ),
+          ),
         );
         expect(loaded.lastConfig, equals(customConfig));
         expect(loaded.statusLabel, equals('ok'));
@@ -164,6 +173,56 @@ void main() {
       expect(loaded.location?.latitude, 50);
       expect(loaded.notes, 'by the stream');
       expect(loaded.createdAt, createdAt);
+    });
+
+    test('saveCameraTrap with a location replaces the stored one', () async {
+      await cameraRepo.upsert(
+        CameraRecord(
+          id: 'cam-1',
+          name: 'Camera 1',
+          bleMac: '00:11:22:33:44:01',
+          location: const CameraLocation(latitude: 50, longitude: 19),
+          notes: 'by the stream',
+        ),
+      );
+      final moved = CameraLocation(
+        latitude: 50.0612,
+        longitude: 19.9205,
+        updatedAt: DateTime.fromMillisecondsSinceEpoch(1764000000000),
+      );
+
+      await cameraRepo.saveCameraTrap(
+        CameraTrap(
+          id: 'cam-1',
+          name: 'Camera 1',
+          bleMac: '00:11:22:33:44:01',
+          location: moved,
+        ),
+      );
+
+      final loaded = (await cameraRepo.getById('cam-1'))!;
+      expect(loaded.location, moved);
+      expect(loaded.notes, 'by the stream');
+    });
+
+    test('updateLocation without a time stamps it now', () async {
+      await cameraRepo.upsert(
+        CameraRecord(
+          id: 'cam-1',
+          name: 'Camera 1',
+          bleMac: '00:11:22:33:44:01',
+        ),
+      );
+      final before = DateTime.now().subtract(const Duration(seconds: 1));
+
+      await cameraRepo.updateLocation(
+        'cam-1',
+        const CameraLocation(latitude: 50, longitude: 19),
+      );
+
+      final stored = (await cameraRepo.getById('cam-1'))!.location!;
+      expect(stored.updatedAt, isNotNull);
+      expect(stored.updatedAt!.isAfter(before), isTrue);
     });
 
     test('saveCameraTrap adds a camera that is not stored yet', () async {

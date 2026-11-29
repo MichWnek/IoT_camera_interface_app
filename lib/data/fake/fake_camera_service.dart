@@ -4,6 +4,7 @@ import 'package:camera_trap_app/data/camera/camera_protocol.dart';
 import 'package:camera_trap_app/data/camera_service.dart';
 import 'package:camera_trap_app/data/models/camera_config.dart';
 import 'package:camera_trap_app/data/models/camera_event.dart';
+import 'package:camera_trap_app/data/models/camera_location.dart';
 import 'package:camera_trap_app/data/models/camera_trap.dart';
 import 'package:camera_trap_app/data/models/device_status.dart';
 import 'package:camera_trap_app/data/models/wifi_access.dart';
@@ -73,6 +74,11 @@ class FakeCameraService implements CameraService {
         lastSeen: DateTime(2026, 11, 24, 18, 30),
       ),
       config: CameraConfig.defaults,
+      location: CameraLocation(
+        latitude: 50.0680,
+        longitude: 19.9120,
+        updatedAt: DateTime(2026, 11, 24, 18, 25),
+      ),
     ),
     CameraTrap(
       id: '00:11:22:33:44:02',
@@ -82,6 +88,11 @@ class FakeCameraService implements CameraService {
         batteryPercent: 99,
         sdFreeGb: 0.39,
         lastSeen: DateTime(2026, 11, 20, 9, 5),
+      ),
+      location: CameraLocation(
+        latitude: 50.0612,
+        longitude: 19.9205,
+        updatedAt: DateTime(2026, 11, 20, 9),
       ),
     ),
     CameraTrap(

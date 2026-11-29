@@ -1,4 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:camera_trap_app/data/models/camera_location.dart';
 import 'package:camera_trap_app/data/models/camera_trap.dart';
 import 'package:camera_trap_app/data/models/device_status.dart';
 
@@ -79,5 +80,35 @@ void main() {
     );
     final trap2 = trap1.clearStatus();
     expect(trap2.status, isNull);
+  });
+
+  test('CameraTraps that differ only in location are not equal', () {
+    final trap = CameraTrap(id: '1', name: 'Camera 1', bleMac: 'AA');
+    final located = trap.copyWith(
+      location: const CameraLocation(latitude: 50, longitude: 19),
+    );
+
+    expect(located, isNot(equals(trap)));
+    expect(
+      located,
+      equals(
+        trap.copyWith(
+          location: const CameraLocation(latitude: 50, longitude: 19),
+        ),
+      ),
+    );
+  });
+
+  test('ClearStatus keeps the location', () {
+    const location = CameraLocation(latitude: 50, longitude: 19);
+    final trap = CameraTrap(
+      id: '1',
+      name: 'Camera 1',
+      bleMac: 'AA',
+      status: const DeviceStatus(isOnline: true),
+      location: location,
+    );
+
+    expect(trap.clearStatus().location, location);
   });
 }

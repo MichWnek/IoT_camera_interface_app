@@ -59,10 +59,10 @@ class ActiveSessionCubit extends Cubit<CameraSessionCubit?> {
     final watching = _watching;
     _watching = null;
     emit(null);
-    // Started before anything is awaited, as in [close].
-    final ending = _end(session);
-    await watching?.cancel();
-    await ending;
+    // Not awaited: a broadcast subscription's cancel may complete only
+    // later, and nothing depends on it.
+    unawaited(watching?.cancel());
+    await _end(session);
   }
 
   void _watch(CameraSessionCubit session) {
@@ -101,12 +101,8 @@ class ActiveSessionCubit extends Cubit<CameraSessionCubit?> {
   @override
   Future<void> close() async {
     final session = state;
-    // Started before anything is awaited: closing the connection then
-    // happens right away, when the app (or a test) tears down, rather than
-    // a moment later.
-    final ending = session == null ? null : _end(session);
-    await _watching?.cancel();
-    await ending;
+    unawaited(_watching?.cancel()); // as in [disconnect]
+    if (session != null) await _end(session);
     return super.close();
   }
 }

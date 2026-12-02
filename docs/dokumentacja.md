@@ -77,7 +77,13 @@ Flutter (Android), zarządzanie stanem Bloc/Cubit ([`lib/state`](../lib/state)).
 
 **Odtworzenie:** zainstalować Flutter SDK, w katalogu repozytorium uruchomić `flutter pub get`, a potem `flutter run` na telefonie z Androidem (wymagane uprawnienia Bluetooth i lokalizacji). Testy: `flutter test`.
 
-## 6. Rozwiązania rozważane, ale nieużyte
+## 6. Aplikacja do rozpoznawania zwierząt
+Aplikacja służąca do analizy filmów z fotopułapek za pomocą modelu Google SpeciesNet z Filtrem geograficznym dla Polski. Domyślnie aplikacja używa filtru geograficznego dla Polski. Wybiera się folder, w którym znajdują się gotowe filmy i miejsce docelowego pliku Excel `.xlsx` z informacją, czy wykryto małe zwierzę (`vole`, `mouse`, `rodent`, `squirrel`). Można modyfikować działanie aplikacji zmniejszając lub zwiększając czas między poszczególnymi klatkami (im mniej tym mniejsze prawdopodobieństwo pominięcia zwierzęcia, ale zwiększa się znacząco czas) oraz próg pewności (im wyżej tym bardziej surowy jest klasyfikator).
+
+Aplikacja wraz z pełną dokumentacją i kodem znajduje się pod linkiem: [Animal_recognition](https://github.com/m-c-j/animal_recognition)
+![Widok aplikacji](screenshot_recognition_app.png)
+
+## 7. Rozwiązania rozważane, ale nieużyte
 
 | Rozwiązanie | Dlaczego odrzucone |
 |---|---|
@@ -93,13 +99,13 @@ Flutter (Android), zarządzanie stanem Bloc/Cubit ([`lib/state`](../lib/state)).
 | Zapis zdjęć przez ESP32 na osobną kartę SD (tryb `ESP_SD`) | wolniejszy (1–5 kl./s) niż zapis bezpośrednio przez Grove; tryb pozostał w kodzie |
 | Sterowanie diodami IR przez MOSFET z ESP32 | odłożone; w PoC diody są zasilane z modułu kamery |
 
-## 7. Ograniczenia prototypu
+## 8. Ograniczenia prototypu
 
 - Powerbank może się wyłączyć przy bardzo małym poborze w czasie snu i nie podaje poziomu naładowania ([szczegóły](../hardware/README.md#3-zasilanie-z-powerbanku--przeczytaj-przed-testem-w-terenie)). Docelowo dwa ogniwa Li-ion ze stabilizatorem.
 - Moduł Grove i diody IR są zasilane cały czas. Docelowo potrzebny jest przełącznik zasilania (MOSFET).
 - Klasyfikacja trwa 0,1–0,3 s na klatkę, więc bardzo szybkie zwierzę może zdążyć wyjść z kadru.
 
-## 8. Wkład członków zespołu
+## 9. Wkład członków zespołu
 
 **Stanisław Ptaszyński** – Utworzenie arkusza zadań i wspólnego katalogu dokumentacji. Spisanie 3 koncepcji systemu w j. angielskim, zatwierdzenie u prowadzącego i przekazanie doktorantce. Komunikacja z prowadzącym i doktorantkami: przedstawianie decyzji projektowych, raporty z postępów, pozyskanie ok. 3500 nagrań z badań wraz z etykietami. Odbiór czujnika PIR z instytutu oraz odbiór i zwrot dysku z nagraniami. Organizacja i prowadzenie spotkań zespołu, cotygodniowe podsumowania prac. Prowadzenie karty przebiegu projektu, diagram przepływu danych w systemie IoT, prezentacja projektu, scenariusz pokazu działania fotopułapki oraz dokumentacja zbiorcza projektu. Przekazanie doktorantkom informacji o ukończonej fotopułapce.
 
@@ -115,7 +121,7 @@ Flutter (Android), zarządzanie stanem Bloc/Cubit ([`lib/state`](../lib/state)).
 
 **Michał Wnęk** – Zdefiniowanie person użytkowników i scenariuszy interakcji, porównanie wariantów projektu pod kątem potrzeb użytkownika. Specyfikacja aplikacji mobilnej: funkcje, architektura, plan implementacji, diagramy interakcji ([`development_plan.md`](development_plan.md)). Implementacja aplikacji we Flutterze ([`lib/`](../lib)): struktura projektu, motyw jasny i nocny, modele danych, zarządzanie stanem i nawigacja. Integracja z urządzeniem przez Bluetooth oraz podgląd kadru na żywo przez Wi-Fi. Nawigacja do kamery w terenie: zapis lokalizacji GPS, kompas oraz tryb ciepło-zimno po sile sygnału BLE. Integracja z lokalną bazą danych.
 
-## 9. Źródła
+## 10. Źródła
 
 **Sprzęt i firmware**
 - Grove Vision AI Module V2 – dokumentacja Seeed Studio: https://wiki.seeedstudio.com/grove_vision_ai_v2/
@@ -138,6 +144,6 @@ Flutter (Android), zarządzanie stanem Bloc/Cubit ([`lib/state`](../lib/state)).
 - geolocator: https://pub.dev/packages/geolocator
 - flutter_compass: https://pub.dev/packages/flutter_compass
 
-## 10. Prototyp
+## 11. Prototyp
 
 ![Prototyp fotopułapki](fotopulapka_zdjecie.jpg)

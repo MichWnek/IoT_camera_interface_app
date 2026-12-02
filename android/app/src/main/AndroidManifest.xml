@@ -7,13 +7,31 @@
         android:usesPermissionFlags="neverForLocation" />
     <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
 
-    <!-- Bluetooth LE, Android 11 and older: scanning needs location. -->
+    <!-- Bluetooth LE, Android 11 and older: scanning needs location (the
+         location permissions below). -->
     <uses-permission android:name="android.permission.BLUETOOTH"
         android:maxSdkVersion="30" />
     <uses-permission android:name="android.permission.BLUETOOTH_ADMIN"
         android:maxSdkVersion="30" />
-    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION"
-        android:maxSdkVersion="30" />
+
+    <!-- GPS navigation to cameras: storing where a camera is and finding it
+         again. Fine (precise) location is the one that matters; Android 12+
+         requires coarse to be requested alongside it, and the user may
+         grant only coarse ("approximate"), which the app then explains.
+         Also covers BLE scanning on Android 11 and older. -->
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+
+    <!-- Live view: the camera's video and status come over its Wi-Fi as
+         HTTP. Debug and profile builds get this from their own manifests
+         for the Flutter tools; release builds need it here. -->
+    <uses-permission android:name="android.permission.INTERNET" />
+
+    <!-- Live view: tying the app's traffic to the camera's Wi-Fi, which has
+         no internet (MainActivity.bindToWifi). Normal permissions: granted
+         at install, nothing for the user to approve. -->
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.CHANGE_NETWORK_STATE" />
 
     <!-- The app still installs on phones without BLE; it says so on screen. -->
     <uses-feature android:name="android.hardware.bluetooth_le"
@@ -22,7 +40,8 @@
     <application
         android:label="camera_trap_app"
         android:name="${applicationName}"
-        android:icon="@mipmap/ic_launcher">
+        android:icon="@mipmap/ic_launcher"
+        android:networkSecurityConfig="@xml/network_security_config">
         <activity
             android:name=".MainActivity"
             android:exported="true"

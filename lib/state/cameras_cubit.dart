@@ -1,5 +1,6 @@
 import 'package:camera_trap_app/data/camera_repository.dart';
 import 'package:camera_trap_app/data/models/camera_config.dart';
+import 'package:camera_trap_app/data/models/camera_location.dart';
 import 'package:camera_trap_app/data/models/camera_trap.dart';
 import 'package:camera_trap_app/data/models/device_status.dart';
 import 'package:camera_trap_app/state/cameras_state.dart';
@@ -58,6 +59,11 @@ class CamerasCubit extends Cubit<CamerasState> {
   /// Ignored for cameras that aren't saved.
   Future<void> recordConfig(String id, CameraConfig config) =>
       _update(id, (camera) => camera.copyWith(config: config));
+
+  /// The user stored where the camera is, replacing any earlier location.
+  /// Ignored for cameras that aren't saved.
+  Future<void> recordLocation(String id, CameraLocation location) =>
+      _update(id, (camera) => camera.copyWith(location: location));
 
   /// The connection ended: the status stays, as the last known one.
   Future<void> markOffline(String id) => _update(id, _offline);

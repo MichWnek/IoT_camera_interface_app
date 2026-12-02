@@ -2,9 +2,21 @@ import 'package:camera_trap_app/data/ble/ble_types.dart';
 import 'package:camera_trap_app/data/camera_repository.dart';
 import 'package:camera_trap_app/data/camera_service.dart';
 import 'package:camera_trap_app/data/fake/fake_camera_service.dart';
+import 'package:camera_trap_app/data/fake/fake_camera_stream_client.dart';
+import 'package:camera_trap_app/data/fake/fake_compass_service.dart';
+import 'package:camera_trap_app/data/fake/fake_location_service.dart';
+import 'package:camera_trap_app/data/location/compass_service.dart';
+import 'package:camera_trap_app/data/location/location_service.dart';
 import 'package:camera_trap_app/data/models/camera_config.dart';
 import 'package:camera_trap_app/data/models/camera_event.dart';
+import 'package:camera_trap_app/data/models/camera_location.dart';
+import 'package:camera_trap_app/data/stream/camera_stream_client.dart';
+import 'package:camera_trap_app/data/stream/wifi_network.dart';
 import 'package:camera_trap_app/features/configuration/view/configuration_screen.dart';
+import 'package:camera_trap_app/features/configuration/widgets/config_panel.dart';
+import 'package:camera_trap_app/features/navigation/store_location_flow.dart';
+import 'package:camera_trap_app/features/navigation/view/navigation_screen.dart';
+import 'package:camera_trap_app/state/active_session_cubit.dart';
 import 'package:camera_trap_app/state/bluetooth_cubit.dart';
 import 'package:camera_trap_app/state/cameras_cubit.dart';
 import 'package:camera_trap_app/state/cameras_state.dart';
@@ -13,6 +25,7 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import '../../fakes/fake_ble_adapter.dart';
+import '../../fakes/fake_wifi_network.dart';
 
 final _savedId = FakeCameraService.sampleCameras().first.id; // "Camera 1"
 
@@ -29,6 +42,9 @@ Future<CamerasCubit> pumpConfigurationScreen(
   FakeBleAdapter? adapter,
   String? cameraId,
   String name = 'Camera 1',
+  CameraStreamClient? streamClient,
+  WifiNetwork? wifiNetwork,
+  LocationService? locationService,
 }) async {
   // Tall enough that the whole screen is built: ListView only builds what
   // is visible, and the buttons are at the bottom.
@@ -39,14 +55,30 @@ Future<CamerasCubit> pumpConfigurationScreen(
   final cameras = CamerasCubit(
     InMemoryCameraRepository(FakeCameraService.sampleCameras()),
   );
+  final cameraService =
+      service ?? FakeCameraService(delay: Duration.zero, config: _cameraConfig);
   await tester.pumpWidget(
-    RepositoryProvider<CameraService>.value(
-      value:
-          service ??
-          FakeCameraService(delay: Duration.zero, config: _cameraConfig),
+    MultiRepositoryProvider(
+      providers: [
+        RepositoryProvider<CameraService>.value(value: cameraService),
+        RepositoryProvider<CameraStreamClient>.value(
+          value: streamClient ?? FakeCameraStreamClient(),
+        ),
+        RepositoryProvider<WifiNetwork>.value(
+          value: wifiNetwork ?? FakeWifiNetwork(),
+        ),
+        RepositoryProvider<LocationService>.value(
+          value: locationService ?? FakeLocationService(),
+        ),
+        RepositoryProvider<CompassService>.value(value: FakeCompassService()),
+      ],
       child: MultiBlocProvider(
         providers: [
           BlocProvider.value(value: cameras..load()),
+          BlocProvider(
+            create: (_) =>
+                ActiveSessionCubit(service: cameraService, cameras: cameras),
+          ),
           BlocProvider(
             create: (_) => BluetoothCubit(adapter ?? FakeBleAdapter()),
           ),
@@ -77,6 +109,8 @@ Future<CamerasCubit> pumpConfigurationScreen(
   return cameras;
 }
 
+const _step = Duration(milliseconds: 100);
+
 void main() {
   final applyButton = find.byKey(const Key('apply_button'));
   final resetButton = find.byKey(const Key('reset_button'));
@@ -91,6 +125,17 @@ void main() {
       (button.evaluate().single.widget as ButtonStyleButton).enabled;
 
   Text phaseText(WidgetTester tester) => tester.widget<Text>(phase);
+
+  bool liveViewEnabled(WidgetTester tester) => tester
+      .widget<ExpansionTile>(find.byKey(const Key('live_view_tile')))
+      .enabled;
+
+  /// Not pumpAndSettle: the live view's video never stops moving.
+  Future<void> pumpFor(WidgetTester tester, Duration duration) async {
+    for (var t = Duration.zero; t < duration; t += _step) {
+      await tester.pump(_step);
+    }
+  }
 
   testWidgets('connects, then shows live status and the camera\'s config', (
     tester,
@@ -153,6 +198,7 @@ void main() {
     expect(find.text('Battery: 67%'), findsOneWidget);
     expect(find.textContaining('Last seen'), findsOneWidget);
     expect(find.textContaining('Last read from the camera'), findsOneWidget);
+    expect(liveViewEnabled(tester), isFalse);
   });
 
   testWidgets('Apply & Reset start out disabled', (tester) async {
@@ -253,6 +299,79 @@ void main() {
     expect(find.text('AI Threshold: 35%'), findsOneWidget);
   });
 
+  group('the configuration card', () {
+    final configTitle = find.text('Configuration');
+
+    testWidgets('starts open', (tester) async {
+      await pumpConfigurationScreen(tester);
+
+      expect(aiSlider, findsOneWidget);
+      expect(applyButton, findsOneWidget);
+    });
+
+    testWidgets('closed, shows a summary of the configuration', (tester) async {
+      await pumpConfigurationScreen(tester);
+
+      await tester.tap(configTitle);
+      await tester.pumpAndSettle();
+
+      expect(aiSlider, findsNothing);
+      expect(applyButton, findsNothing);
+      expect(find.text(ConfigPanel.summary(_cameraConfig)), findsOneWidget);
+    });
+
+    testWidgets('closing keeps unsaved changes, and says there are some', (
+      tester,
+    ) async {
+      await pumpConfigurationScreen(tester);
+      tester.widget<Slider>(aiSlider).onChanged!(0.35);
+      await tester.pump();
+
+      await tester.tap(configTitle);
+      await tester.pumpAndSettle();
+
+      expect(find.text('Unsaved changes'), findsOneWidget);
+
+      await tester.tap(configTitle);
+      await tester.pumpAndSettle();
+
+      expect(find.text('AI Threshold: 35%'), findsOneWidget);
+      expect(enabled(applyButton), isTrue);
+      expect(enabled(resetButton), isTrue);
+    });
+
+    testWidgets('while not connected, says the settings are the camera\'s '
+        'last known', (tester) async {
+      await pumpConfigurationScreen(
+        tester,
+        service: FakeCameraService(
+          delay: Duration.zero,
+          unreachable: {_savedId},
+        ),
+      );
+
+      await tester.tap(configTitle);
+      await tester.pumpAndSettle();
+
+      expect(find.text('The camera’s, as last read'), findsOneWidget);
+    });
+
+    testWidgets('has no Test button: it\'s with the device commands', (
+      tester,
+    ) async {
+      await pumpConfigurationScreen(tester);
+
+      expect(
+        find.descendant(
+          of: find.byKey(const Key('config_tile')),
+          matching: testButton,
+        ),
+        findsNothing,
+      );
+      expect(testButton, findsOneWidget);
+    });
+  });
+
   testWidgets('fewer frames also lowers the animal frames needed', (
     tester,
   ) async {
@@ -334,6 +453,7 @@ void main() {
     expect(find.byKey(const Key('detecting')), findsOneWidget);
     expect(enabled(triggerButton), isFalse);
     expect(enabled(testButton), isFalse);
+    expect(liveViewEnabled(tester), isFalse);
 
     await tester.pump(const Duration(milliseconds: 300));
     await tester.pump();
@@ -341,6 +461,36 @@ void main() {
     expect(find.byKey(const Key('detecting')), findsNothing);
     expect(find.textContaining('Animal detected: fox (87%)'), findsWidgets);
     expect(enabled(triggerButton), isTrue);
+  });
+
+  testWidgets('the live view opens on the screen and shows the video', (
+    tester,
+  ) async {
+    final service = FakeCameraService(
+      delay: Duration.zero,
+      statusInterval: const Duration(hours: 1),
+    );
+    final client = FakeCameraStreamClient();
+    await pumpConfigurationScreen(
+      tester,
+      service: service,
+      streamClient: client,
+    );
+
+    await tester.tap(find.text('Live view'));
+    await pumpFor(tester, const Duration(seconds: 1));
+
+    expect(find.byType(ConfigurationScreen), findsOneWidget);
+    expect(find.byKey(const Key('live_video')), findsOneWidget);
+    expect(service.connections.last.commands, ['ENABLE_WIFI']);
+    expect(client.openStreams, 1);
+
+    await tester.tap(find.text('Live view'));
+    await pumpFor(tester, const Duration(seconds: 1));
+
+    expect(find.byKey(const Key('live_video')), findsNothing);
+    expect(service.connections.last.commands, ['ENABLE_WIFI', 'DISABLE_WIFI']);
+    expect(client.openStreams, 0);
   });
 
   testWidgets('the last detection is read when connecting, without a '
@@ -396,8 +546,22 @@ void main() {
     expect(find.byKey(const Key('add_camera_button')), findsNothing);
   });
 
-  group('leaving', () {
-    testWidgets('while connected, offers to put the camera to sleep', (
+  group('leaving and coming back', () {
+    /// The app-wide connection holder, as the screen sees it.
+    ActiveSessionCubit activeOf(WidgetTester tester) =>
+        tester.element(find.text('open')).read<ActiveSessionCubit>();
+
+    /// Opens another camera's screen from the launcher page.
+    Future<void> openOther(WidgetTester tester, String id, String name) async {
+      Navigator.of(tester.element(find.text('open'))).push(
+        MaterialPageRoute<void>(
+          builder: (_) => ConfigurationScreen(cameraId: id, name: name),
+        ),
+      );
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('leaving keeps the connection, without asking anything', (
       tester,
     ) async {
       final service = FakeCameraService(delay: Duration.zero);
@@ -405,44 +569,210 @@ void main() {
 
       await tester.pageBack();
       await tester.pumpAndSettle();
-      expect(find.text('Put the camera to sleep?'), findsOneWidget);
-
-      await tester.tap(find.byKey(const Key('sleep_and_leave_button')));
-      await tester.pumpAndSettle();
 
       expect(find.byType(ConfigurationScreen), findsNothing);
-      expect(service.connections.single.commands, ['SLEEP']);
-    });
-
-    testWidgets('"Leave awake" leaves without sleeping, but disconnects', (
-      tester,
-    ) async {
-      final service = FakeCameraService(delay: Duration.zero);
-      await pumpConfigurationScreen(tester, service: service);
-
-      await tester.pageBack();
-      await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const Key('leave_awake_button')));
-      await tester.pumpAndSettle();
-
-      expect(find.byType(ConfigurationScreen), findsNothing);
+      expect(find.byType(AlertDialog), findsNothing);
+      expect(service.connections.single.closed, isFalse);
       expect(service.connections.single.commands, isEmpty);
-      expect(service.connections.single.closed, isTrue);
+      expect(activeOf(tester).state?.state.isConnected, isTrue);
     });
 
-    testWidgets('dismissing the question stays on the screen', (tester) async {
-      await pumpConfigurationScreen(tester);
+    testWidgets('coming back reuses the connection', (tester) async {
+      final service = FakeCameraService(
+        delay: Duration.zero,
+        config: _cameraConfig,
+      );
+      await pumpConfigurationScreen(tester, service: service);
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('open'));
+      await tester.pumpAndSettle();
+
+      expect(phaseText(tester).data, 'Connected');
+      expect(service.connections, hasLength(1), reason: 'no new connection');
+      expect(
+        find.text('Recording length: 20 s'),
+        findsOneWidget,
+        reason: "the camera's config, from the session",
+      );
+    });
+
+    testWidgets('leaving with the live view open turns Wi-Fi off, stays '
+        'connected', (tester) async {
+      final service = FakeCameraService(
+        delay: Duration.zero,
+        statusInterval: const Duration(hours: 1),
+      );
+      final client = FakeCameraStreamClient();
+      await pumpConfigurationScreen(
+        tester,
+        service: service,
+        streamClient: client,
+      );
+      await tester.tap(find.text('Live view'));
+      await pumpFor(tester, const Duration(seconds: 1));
+
+      await tester.pageBack();
+      await pumpFor(tester, const Duration(seconds: 1));
+
+      expect(find.byType(ConfigurationScreen), findsNothing);
+      expect(service.connections.single.commands, [
+        'ENABLE_WIFI',
+        'DISABLE_WIFI',
+      ]);
+      expect(service.connections.single.closed, isFalse);
+      expect(client.openStreams, 0);
+    });
+
+    testWidgets('leaving a camera found nearby disconnects it', (tester) async {
+      final service = FakeCameraService(delay: Duration.zero);
+      await pumpConfigurationScreen(
+        tester,
+        service: service,
+        cameraId: 'AA:BB:CC:00:00:09',
+        name: 'CT-0009',
+      );
 
       await tester.pageBack();
       await tester.pumpAndSettle();
-      await tester.tapAt(const Offset(5, 5)); // outside the dialog
-      await tester.pumpAndSettle();
 
-      expect(find.byType(ConfigurationScreen), findsOneWidget);
-      expect(phaseText(tester).data, 'Connected');
+      expect(service.connections.single.closed, isTrue);
+      expect(activeOf(tester).state, isNull);
     });
 
-    testWidgets('while not connected, just leaves', (tester) async {
+    testWidgets('a nearby camera added before leaving stays connected', (
+      tester,
+    ) async {
+      final service = FakeCameraService(delay: Duration.zero);
+      await pumpConfigurationScreen(
+        tester,
+        service: service,
+        cameraId: 'AA:BB:CC:00:00:09',
+        name: 'CT-0009',
+      );
+      await tester.tap(find.byKey(const Key('add_camera_button')));
+      await tester.pump();
+
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+
+      expect(service.connections.single.closed, isFalse);
+    });
+
+    testWidgets("another camera's connection isn't taken over by opening", (
+      tester,
+    ) async {
+      final service = FakeCameraService(delay: Duration.zero);
+      await pumpConfigurationScreen(tester, service: service); // Camera 1
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      final two = FakeCameraService.sampleCameras()[1];
+
+      await openOther(tester, two.id, two.name);
+
+      expect(phaseText(tester).data, 'Not connected');
+      expect(
+        find.text('Camera 1 is connected. Connecting here disconnects it.'),
+        findsOneWidget,
+      );
+      expect(service.connections, hasLength(1));
+      expect(service.connections.single.closed, isFalse);
+    });
+
+    testWidgets('Connect takes over from the other camera', (tester) async {
+      final service = FakeCameraService(
+        delay: Duration.zero,
+        config: _cameraConfig,
+      );
+      final cameras = await pumpConfigurationScreen(tester, service: service);
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      final two = FakeCameraService.sampleCameras()[1];
+      await openOther(tester, two.id, two.name);
+
+      await tester.tap(find.byKey(const Key('connect_button')));
+      await tester.pumpAndSettle();
+
+      expect(phaseText(tester).data, 'Connected');
+      expect(find.byKey(const Key('connection_notice')), findsNothing);
+      expect(service.connections, hasLength(2));
+      expect(service.connections.first.closed, isTrue);
+      expect(service.connections.last.cameraId, two.id);
+      expect(
+        find.text('Recording length: 20 s'),
+        findsOneWidget,
+        reason: "the new camera's config arrived",
+      );
+      final one = (cameras.state as CamerasLoaded).byId(_savedId)!;
+      expect(one.status?.isOnline, isFalse, reason: 'Camera 1 is offline');
+    });
+
+    testWidgets('no notice once the other camera is no longer connected', (
+      tester,
+    ) async {
+      final service = FakeCameraService(delay: Duration.zero);
+      await pumpConfigurationScreen(tester, service: service);
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      final two = FakeCameraService.sampleCameras()[1];
+      await openOther(tester, two.id, two.name);
+      expect(find.byKey(const Key('connection_notice')), findsOneWidget);
+
+      await service.connections.single.loseConnection();
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const Key('connection_notice')), findsNothing);
+    });
+  });
+
+  group('location', () {
+    final storeButton = find.byKey(const Key('store_location_button'));
+    final camera3 = FakeCameraService.sampleCameras()[2]; // no location
+    final confirmStore = find.byKey(const Key('confirm_location_store'));
+
+    GpsFix fix(double accuracy) => GpsFix(
+      point: (latitude: 50.07, longitude: 19.93),
+      accuracyMeters: accuracy,
+      time: DateTime(2026, 11, 29),
+    );
+
+    CameraLocation? stored(CamerasCubit cameras, String id) =>
+        (cameras.state as CamerasLoaded).byId(id)?.location;
+
+    /// Not pumpAndSettle: the GPS dialog's spinner never stops.
+    Future<void> pumpDialog(WidgetTester tester) async {
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+    }
+
+    Future<CamerasCubit> openCamera3(
+      WidgetTester tester,
+      FakeLocationService gps,
+    ) => pumpConfigurationScreen(
+      tester,
+      cameraId: camera3.id,
+      name: camera3.name,
+      locationService: gps,
+    );
+
+    testWidgets('shows the stored location', (tester) async {
+      await pumpConfigurationScreen(tester); // Camera 1 has one
+
+      expect(find.text('51.26153, 22.53156'), findsOneWidget);
+      expect(find.byKey(const Key('location_stored_at')), findsOneWidget);
+      expect(find.text('Update location'), findsOneWidget);
+    });
+
+    testWidgets('a camera without a location says so', (tester) async {
+      await openCamera3(tester, FakeLocationService());
+
+      expect(find.byKey(const Key('location_missing')), findsOneWidget);
+      expect(find.text('Store current location'), findsOneWidget);
+      expect(enabled(storeButton), isTrue);
+    });
+
+    testWidgets('storing needs a connection to the camera', (tester) async {
       await pumpConfigurationScreen(
         tester,
         service: FakeCameraService(
@@ -451,11 +781,285 @@ void main() {
         ),
       );
 
-      await tester.pageBack();
-      await tester.pumpAndSettle();
+      expect(enabled(storeButton), isFalse);
+      expect(
+        find.text('Connect to the camera to store its location'),
+        findsOneWidget,
+      );
+    });
 
-      expect(find.text('Put the camera to sleep?'), findsNothing);
-      expect(find.byType(ConfigurationScreen), findsNothing);
+    testWidgets('a camera found nearby has to be added first', (tester) async {
+      await pumpConfigurationScreen(
+        tester,
+        cameraId: 'AA:BB:CC:00:00:09',
+        name: 'CT-0009',
+      );
+
+      expect(enabled(storeButton), isFalse);
+      expect(
+        find.text('Add the camera to your cameras to store its location'),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('waits for an accurate fix, confirms, then stores it', (
+      tester,
+    ) async {
+      final gps = FakeLocationService();
+      final cameras = await openCamera3(tester, gps);
+
+      await tester.tap(storeButton);
+      await pumpDialog(tester);
+      expect(find.text('Waiting for GPS signal…'), findsOneWidget);
+
+      gps.emit(fix(25));
+      await tester.pump();
+      expect(find.text('Accuracy so far: ±25 m'), findsOneWidget);
+
+      gps.emit(fix(6));
+      await pumpDialog(tester);
+      expect(find.byType(GpsFixDialog), findsNothing);
+      expect(
+        find.text(
+          'Are you next to Camera 3? Its location will be set '
+          'to where you are now.',
+        ),
+        findsOneWidget,
+      );
+      expect(find.text('GPS accuracy: ±6 m'), findsOneWidget);
+      expect(find.byKey(const Key('confirm_replaces')), findsNothing);
+      expect(find.byKey(const Key('confirm_poor_accuracy')), findsNothing);
+      expect(gps.isListening, isFalse, reason: 'the GPS is released');
+
+      await tester.tap(confirmStore);
+      await pumpDialog(tester);
+
+      final location = stored(cameras, camera3.id)!;
+      expect(location.latitude, 50.07);
+      expect(location.longitude, 19.93);
+      expect(location.updatedAt, isNotNull);
+      expect(find.text('Location stored'), findsOneWidget);
+      expect(find.text('50.07000, 19.93000'), findsOneWidget);
+    });
+
+    testWidgets('over a stored location, says it will be replaced', (
+      tester,
+    ) async {
+      final gps = FakeLocationService();
+      final cameras = await pumpConfigurationScreen(
+        tester,
+        locationService: gps,
+      );
+      final before = stored(cameras, _savedId);
+
+      await tester.tap(storeButton);
+      await pumpDialog(tester);
+      gps.emit(fix(6));
+      await pumpDialog(tester);
+
+      expect(find.byKey(const Key('confirm_replaces')), findsOneWidget);
+      expect(
+        find.textContaining('This replaces the location stored Nov 24'),
+        findsOneWidget,
+      );
+      expect(stored(cameras, _savedId), before, reason: 'not yet');
+
+      await tester.tap(confirmStore);
+      await pumpDialog(tester);
+      expect(stored(cameras, _savedId)!.latitude, 50.07);
+    });
+
+    testWidgets('cancelling the confirmation stores nothing', (tester) async {
+      final gps = FakeLocationService();
+      final cameras = await openCamera3(tester, gps);
+
+      await tester.tap(storeButton);
+      await pumpDialog(tester);
+      gps.emit(fix(6));
+      await pumpDialog(tester);
+      await tester.tap(find.byKey(const Key('confirm_location_cancel')));
+      await pumpDialog(tester);
+
+      expect(stored(cameras, camera3.id), isNull);
+      expect(find.text('Location stored'), findsNothing);
+    });
+
+    testWidgets('cancelling the GPS wait stores nothing, releases the GPS', (
+      tester,
+    ) async {
+      final gps = FakeLocationService();
+      final cameras = await openCamera3(tester, gps);
+
+      await tester.tap(storeButton);
+      await pumpDialog(tester);
+      expect(gps.isListening, isTrue);
+      gps.emit(fix(25));
+      await tester.tap(find.byKey(const Key('gps_cancel_button')));
+      await pumpDialog(tester);
+
+      expect(find.byType(GpsFixDialog), findsNothing);
+      expect(find.byType(ConfirmLocationDialog), findsNothing);
+      expect(gps.isListening, isFalse);
+      expect(stored(cameras, camera3.id), isNull);
+    });
+
+    testWidgets('"Use now" takes a weaker reading, with a warning', (
+      tester,
+    ) async {
+      final gps = FakeLocationService();
+      await openCamera3(tester, gps);
+
+      await tester.tap(storeButton);
+      await pumpDialog(tester);
+      final useNow = find.byKey(const Key('gps_use_now_button'));
+      expect(tester.widget<TextButton>(useNow).enabled, isFalse);
+
+      gps.emit(fix(45));
+      await tester.pump();
+      await tester.tap(useNow);
+      await pumpDialog(tester);
+
+      expect(find.text('GPS accuracy: ±45 m'), findsOneWidget);
+      expect(find.byKey(const Key('confirm_poor_accuracy')), findsOneWidget);
+    });
+
+    testWidgets('no GPS signal before the timeout says so', (tester) async {
+      final gps = FakeLocationService();
+      await openCamera3(tester, gps);
+
+      await tester.tap(storeButton);
+      await pumpDialog(tester);
+      await tester.pump(const Duration(seconds: 21));
+
+      expect(find.byKey(const Key('gps_problem')), findsOneWidget);
+      expect(gps.isListening, isFalse);
+      await tester.tap(find.byKey(const Key('gps_cancel_button')));
+      await pumpDialog(tester);
+      expect(find.byType(GpsFixDialog), findsNothing);
+    });
+
+    testWidgets('asks for the location permission first', (tester) async {
+      final gps = FakeLocationService(
+        availabilityResult: LocationAvailability.permissionRequired,
+        afterRequest: LocationAvailability.ready,
+      );
+      await openCamera3(tester, gps);
+
+      await tester.tap(storeButton);
+      await pumpDialog(tester);
+
+      expect(gps.permissionRequests, 1);
+      expect(find.byType(GpsFixDialog), findsOneWidget);
+    });
+
+    testWidgets('a refused permission is explained, without the dialog', (
+      tester,
+    ) async {
+      final gps = FakeLocationService(
+        availabilityResult: LocationAvailability.permissionRequired,
+      );
+      await openCamera3(tester, gps);
+
+      await tester.tap(storeButton);
+      await pumpDialog(tester);
+
+      expect(gps.permissionRequests, 1);
+      expect(find.byType(GpsFixDialog), findsNothing);
+      expect(
+        find.text('Storing where the camera is needs the location permission.'),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('only approximate location asks again for precise', (
+      tester,
+    ) async {
+      final gps = FakeLocationService(
+        availabilityResult: LocationAvailability.approximateOnly,
+      );
+      await openCamera3(tester, gps);
+
+      await tester.tap(storeButton);
+      await pumpDialog(tester);
+
+      expect(gps.permissionRequests, 1);
+      expect(find.byType(GpsFixDialog), findsNothing);
+      await tester.tap(find.text('Settings'));
+      expect(gps.openedSettings, [LocationAvailability.approximateOnly]);
+    });
+
+    testWidgets('location switched off offers to turn it on', (tester) async {
+      final gps = FakeLocationService(
+        availabilityResult: LocationAvailability.serviceOff,
+      );
+      await openCamera3(tester, gps);
+
+      await tester.tap(storeButton);
+      await pumpDialog(tester);
+
+      expect(gps.permissionRequests, 0);
+      expect(find.byType(GpsFixDialog), findsNothing);
+      await tester.tap(find.text('Turn on'));
+      expect(gps.openedSettings, [LocationAvailability.serviceOff]);
+    });
+
+    testWidgets('after adding a nearby camera, offers to store its location', (
+      tester,
+    ) async {
+      final gps = FakeLocationService();
+      final cameras = await pumpConfigurationScreen(
+        tester,
+        cameraId: 'AA:BB:CC:00:00:09',
+        name: 'CT-0009',
+        locationService: gps,
+      );
+
+      await tester.tap(find.byKey(const Key('add_camera_button')));
+      await pumpDialog(tester);
+      await tester.tap(find.text('Store location'));
+      await pumpDialog(tester);
+      gps.emit(fix(6));
+      await pumpDialog(tester);
+      await tester.tap(confirmStore);
+      await pumpDialog(tester);
+
+      expect(stored(cameras, 'AA:BB:CC:00:00:09')?.latitude, 50.07);
+    });
+
+    group('navigate button', () {
+      final navigateButton = find.byKey(const Key('navigate_button'));
+      bool canNavigate(WidgetTester tester) =>
+          tester.widget<IconButton>(navigateButton).onPressed != null;
+
+      testWidgets('opens the compass towards a camera with a location', (
+        tester,
+      ) async {
+        await pumpConfigurationScreen(tester); // Camera 1 has one
+        expect(canNavigate(tester), isTrue);
+
+        await tester.tap(navigateButton);
+        // Not pumpAndSettle: "Waiting for GPS…" spins until a fix.
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 400));
+
+        expect(find.byType(NavigationScreen), findsOneWidget);
+        expect(find.byKey(const Key('nav_waiting')), findsOneWidget);
+      });
+
+      testWidgets('is disabled while no location is stored', (tester) async {
+        await openCamera3(tester, FakeLocationService());
+
+        expect(canNavigate(tester), isFalse);
+      });
+
+      testWidgets('is not shown for a camera not in my cameras', (
+        tester,
+      ) async {
+        await pumpConfigurationScreen(tester, cameraId: 'unsaved', name: 'X');
+
+        expect(find.byKey(const Key('add_camera_button')), findsOneWidget);
+        expect(navigateButton, findsNothing);
+      });
     });
   });
 }

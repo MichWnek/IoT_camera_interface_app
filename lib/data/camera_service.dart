@@ -1,6 +1,7 @@
 import 'package:camera_trap_app/data/models/camera_config.dart';
 import 'package:camera_trap_app/data/models/camera_event.dart';
 import 'package:camera_trap_app/data/models/device_status.dart';
+import 'package:camera_trap_app/data/models/wifi_access.dart';
 
 /// Talking to the cameras themselves.
 ///
@@ -68,6 +69,21 @@ abstract interface class CameraConnection {
 
   /// Restarts the camera. Ends the connection like [sleep].
   Future<void> reboot();
+
+  /// Turns on the camera's Wi-Fi (its own hotspot) and video server, and
+  /// returns how to reach them. Also powers on the camera module, so it can
+  /// take several seconds. Calling it while Wi-Fi is on is fine.
+  ///
+  /// The camera keeps Wi-Fi on until [disableWifi], sleep, or 10 minutes
+  /// without anyone watching or connected to its hotspot. It ignores its
+  /// motion sensor meanwhile.
+  Future<WifiAccess> enableWifi();
+
+  /// Turns the camera's Wi-Fi off. The camera stays in service mode.
+  Future<void> disableWifi();
+
+  /// How to reach the camera's Wi-Fi, or null when it's off.
+  Future<WifiAccess?> wifiInfo();
 
   /// Disconnects. The camera stays in service mode for up to 5 minutes, then
   /// sleeps; [sleep] instead to save its battery.

@@ -2,49 +2,10 @@ import 'dart:convert';
 
 import 'package:camera_trap_app/data/database/database_schema.dart';
 import 'package:camera_trap_app/data/models/camera_config.dart';
+import 'package:camera_trap_app/data/models/camera_location.dart';
 import 'package:camera_trap_app/data/models/camera_trap.dart';
 import 'package:camera_trap_app/data/models/device_status.dart';
 import 'package:flutter/foundation.dart';
-
-/// Optional GPS coordinates stored for future macro-navigation features.
-class CameraLocation {
-  const CameraLocation({
-    required this.latitude,
-    required this.longitude,
-    this.updatedAt,
-  }) : assert(
-         latitude >= -90 && latitude <= 90,
-         'latitude must be between -90 and 90',
-       ),
-       assert(
-         longitude >= -180 && longitude <= 180,
-         'longitude must be between -180 and 180',
-       );
-
-  final double latitude;
-  final double longitude;
-  final DateTime? updatedAt;
-
-  @override
-  bool operator ==(Object other) =>
-      other is CameraLocation &&
-      other.latitude == latitude &&
-      other.longitude == longitude &&
-      other.updatedAt == updatedAt;
-
-  @override
-  int get hashCode => Object.hash(latitude, longitude, updatedAt);
-
-  CameraLocation copyWith({
-    double? latitude,
-    double? longitude,
-    DateTime? updatedAt,
-  }) => CameraLocation(
-    latitude: latitude ?? this.latitude,
-    longitude: longitude ?? this.longitude,
-    updatedAt: updatedAt ?? this.updatedAt,
-  );
-}
 
 /// Persisted representation of a camera trap in SQLite.
 ///
@@ -90,7 +51,7 @@ class CameraRecord {
     lastConfig: lastConfig ?? trap.config,
     configUpdatedAt: configUpdatedAt,
     statusLabel: statusLabel,
-    location: location,
+    location: location ?? trap.location,
     notes: notes,
     extra: extra,
     createdAt: createdAt,
@@ -118,7 +79,7 @@ class CameraRecord {
   /// Generic status placeholder (e.g. 'ok', 'sleeping', 'error', etc.).
   final String? statusLabel;
 
-  /// Optional saved GPS coordinates for future macro-navigation.
+  /// Where the camera is mounted, for navigating back to it.
   final CameraLocation? location;
 
   /// Optional human-readable field notes.
@@ -138,6 +99,7 @@ class CameraRecord {
     bleMac: bleMac,
     status: status,
     config: lastConfig,
+    location: location,
   );
 
   /// The `cameras` columns that hold the last known [DeviceStatus], all null
@@ -157,6 +119,15 @@ class CameraRecord {
     DatabaseSchema.colEventCount: status?.eventCount,
   };
 
+  /// The `cameras` columns that hold [location], all null when there is
+  /// none. Used by [toMap] and the repository's targeted updates.
+  static Map<String, Object?> locationColumns(CameraLocation? location) => {
+    DatabaseSchema.colLatitude: location?.latitude,
+    DatabaseSchema.colLongitude: location?.longitude,
+    DatabaseSchema.colLocationUpdatedAtMs:
+        location?.updatedAt?.millisecondsSinceEpoch,
+  };
+
   /// How [lastConfig] is stored: [CameraConfig.toJson] as text.
   static String? encodeConfig(CameraConfig? config) =>
       config == null ? null : jsonEncode(config.toJson());
@@ -170,10 +141,7 @@ class CameraRecord {
     DatabaseSchema.colConfigUpdatedAtMs:
         configUpdatedAt?.millisecondsSinceEpoch,
     DatabaseSchema.colStatusLabel: statusLabel,
-    DatabaseSchema.colLatitude: location?.latitude,
-    DatabaseSchema.colLongitude: location?.longitude,
-    DatabaseSchema.colLocationUpdatedAtMs:
-        location?.updatedAt?.millisecondsSinceEpoch,
+    ...locationColumns(location),
     DatabaseSchema.colNotes: notes,
     DatabaseSchema.colExtraJson: extra.isEmpty ? null : jsonEncode(extra),
     DatabaseSchema.colCreatedAtMs: createdAt.millisecondsSinceEpoch,

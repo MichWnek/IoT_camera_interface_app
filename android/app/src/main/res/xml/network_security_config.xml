@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Plain http:// is only allowed to the camera's own hotspot: the ESP32
+     serves its video and status without TLS (wifi_stream.cpp). Everything
+     else keeps Android's default, which refuses cleartext. -->
+<network-security-config>
+    <domain-config cleartextTrafficPermitted="true">
+        <domain includeSubdomains="false">192.168.4.1</domain>
+    </domain-config>
+</network-security-config>

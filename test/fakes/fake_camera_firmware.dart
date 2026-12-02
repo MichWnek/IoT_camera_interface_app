@@ -54,6 +54,14 @@ class FakeCameraFirmware {
       '"id":4,"animal":1,"score":87,"cls":"fox","hits":2,"checked":3,'
       '"frames":40,"ms":10342,"t":1764000100,"ok":0';
 
+  bool wifiOn = false;
+
+  /// As `wifi_json_fields()` builds them, in hotspot mode.
+  String get _wifiFields => wifiOn
+      ? '"wifi":1,"mode":"ap","ssid":"CamTrap-A1B2","pass":"camtrap123",'
+            '"ip":"192.168.4.1","url":"http://192.168.4.1:81/stream"'
+      : '"wifi":0';
+
   /// Commands that get no reply, as if the camera were busy.
   final silent = <String>{};
 
@@ -105,6 +113,14 @@ class FakeCameraFirmware {
         reply('{"cmd":"SET_CONFIG","ok":1,$configJson}');
       case 'GET_EVENT':
         reply('{"cmd":"GET_EVENT","ok":1,$eventJson}');
+      case 'ENABLE_WIFI':
+        wifiOn = true;
+        reply('{"cmd":"ENABLE_WIFI","ok":1,$_wifiFields}');
+      case 'DISABLE_WIFI':
+        wifiOn = false;
+        reply('{"cmd":"DISABLE_WIFI","ok":1}');
+      case 'WIFI_INFO':
+        reply('{"cmd":"WIFI_INFO","ok":1,$_wifiFields}');
       case 'TRIGGER' || 'SLEEP' || 'REBOOT':
         reply('{"cmd":"$cmd","ok":1}');
       default:

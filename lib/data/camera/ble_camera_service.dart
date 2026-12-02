@@ -8,6 +8,7 @@ import 'package:camera_trap_app/data/camera_service.dart';
 import 'package:camera_trap_app/data/models/camera_config.dart';
 import 'package:camera_trap_app/data/models/camera_event.dart';
 import 'package:camera_trap_app/data/models/device_status.dart';
+import 'package:camera_trap_app/data/models/wifi_access.dart';
 import 'package:flutter/foundation.dart';
 
 /// [CameraService] over Bluetooth LE, speaking the firmware's protocol.
@@ -86,7 +87,7 @@ class BleCameraConnection implements CameraConnection {
   final Duration _commandTimeout;
   final DateTime Function() _clock;
 
-  /// How long `WAKE_UP` may take; see [_start].
+  /// How long `WAKE_UP` and `ENABLE_WIFI` may take; see [_start].
   static const wakeUpTimeout = Duration(seconds: 15);
 
   final _replies = StreamController<Map<String, Object?>>.broadcast();
@@ -280,6 +281,24 @@ class BleCameraConnection implements CameraConnection {
 
   @override
   Future<void> reboot() => _sendAndEnd(CameraCommand.reboot);
+
+  @override
+  Future<WifiAccess> enableWifi() async {
+    // Powers on the camera module first, like WAKE_UP: same allowance.
+    final reply = await send(CameraCommand.enableWifi, timeout: wakeUpTimeout);
+    return WifiAccess.fromJson(reply) ??
+        (throw const CameraCommandException(
+          CameraCommand.enableWifi,
+          'Wi-Fi is still off',
+        ));
+  }
+
+  @override
+  Future<void> disableWifi() => send(CameraCommand.disableWifi);
+
+  @override
+  Future<WifiAccess?> wifiInfo() async =>
+      WifiAccess.fromJson(await send(CameraCommand.wifiInfo));
 
   /// Returns once the camera confirms [command], and disconnects in the
   /// background: the camera goes away either way, and Android can take

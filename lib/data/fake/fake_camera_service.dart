@@ -4,8 +4,10 @@ import 'package:camera_trap_app/data/camera/camera_protocol.dart';
 import 'package:camera_trap_app/data/camera_service.dart';
 import 'package:camera_trap_app/data/models/camera_config.dart';
 import 'package:camera_trap_app/data/models/camera_event.dart';
+import 'package:camera_trap_app/data/models/camera_location.dart';
 import 'package:camera_trap_app/data/models/camera_trap.dart';
 import 'package:camera_trap_app/data/models/device_status.dart';
+import 'package:camera_trap_app/data/models/wifi_access.dart';
 
 /// Simulated cameras for development and tests: no Bluetooth needed.
 ///
@@ -18,6 +20,7 @@ class FakeCameraService implements CameraService {
     this.failSearch = false,
     this.failConnect = false,
     this.failApply = false,
+    this.failWifi = false,
     this.unreachable = const {},
     this.lastEvent,
     this.status = const DeviceStatus(batteryPercent: 67, sdFreeGb: 0.67),
@@ -34,6 +37,9 @@ class FakeCameraService implements CameraService {
   final bool failConnect;
   final bool failApply;
 
+  /// `enableWifi` is refused, as when the hotspot can't start.
+  final bool failWifi;
+
   /// Cameras [search] never finds, as if asleep.
   final Set<String> unreachable;
 
@@ -48,6 +54,15 @@ class FakeCameraService implements CameraService {
   /// Every connection opened, newest last, so tests can drive them.
   final connections = <FakeCameraConnection>[];
 
+  /// What every fake camera's `enableWifi` returns: the firmware's hotspot.
+  static final wifi = WifiAccess(
+    mode: WifiMode.accessPoint,
+    ssid: 'CamTrap-A1B2',
+    password: 'camtrap123',
+    ip: '192.168.4.1',
+    streamUri: Uri.parse('http://192.168.4.1:81/stream'),
+  );
+
   static List<CameraTrap> sampleCameras() => [
     CameraTrap(
       id: '00:11:22:33:44:01',
@@ -59,6 +74,11 @@ class FakeCameraService implements CameraService {
         lastSeen: DateTime(2026, 11, 24, 18, 30),
       ),
       config: CameraConfig.defaults,
+      location: CameraLocation(
+        latitude: 51.261529433980485,
+        longitude: 22.531564688239595,
+        updatedAt: DateTime(2026, 11, 24, 18, 25),
+      ),
     ),
     CameraTrap(
       id: '00:11:22:33:44:02',
@@ -68,6 +88,11 @@ class FakeCameraService implements CameraService {
         batteryPercent: 99,
         sdFreeGb: 0.39,
         lastSeen: DateTime(2026, 11, 20, 9, 5),
+      ),
+      location: CameraLocation(
+        latitude: 50.0612,
+        longitude: 19.9205,
+        updatedAt: DateTime(2026, 11, 20, 9),
       ),
     ),
     CameraTrap(
@@ -228,6 +253,40 @@ class FakeCameraConnection implements CameraConnection {
     _checkOpen();
     commands.add(CameraCommand.reboot);
     await close();
+  }
+
+  @override
+  Future<WifiAccess> enableWifi() async {
+    _checkOpen();
+    commands.add(CameraCommand.enableWifi);
+    await Future<void>.delayed(_service.delay);
+    if (_service.failWifi) {
+      throw const CameraCommandException(
+        CameraCommand.enableWifi,
+        'softAP start failed',
+      );
+    }
+    _setWifi(true);
+    return FakeCameraService.wifi;
+  }
+
+  @override
+  Future<void> disableWifi() async {
+    _checkOpen();
+    commands.add(CameraCommand.disableWifi);
+    _setWifi(false);
+  }
+
+  @override
+  Future<WifiAccess?> wifiInfo() async {
+    _checkOpen();
+    return _lastStatus.wifiOn ? FakeCameraService.wifi : null;
+  }
+
+  /// Like the firmware, which sends a status after Wi-Fi changes.
+  void _setWifi(bool on) {
+    _lastStatus = _lastStatus.copyWith(wifiOn: on, lastSeen: DateTime.now());
+    _status.add(_lastStatus);
   }
 
   @override

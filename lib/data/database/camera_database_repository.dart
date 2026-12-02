@@ -4,6 +4,7 @@ import 'package:camera_trap_app/data/database/app_database.dart';
 import 'package:camera_trap_app/data/database/camera_record.dart';
 import 'package:camera_trap_app/data/database/database_schema.dart';
 import 'package:camera_trap_app/data/models/camera_config.dart';
+import 'package:camera_trap_app/data/models/camera_location.dart';
 import 'package:camera_trap_app/data/models/camera_trap.dart';
 import 'package:camera_trap_app/data/models/device_status.dart';
 import 'package:sqflite/sqflite.dart';
@@ -90,9 +91,10 @@ class CameraDatabaseRepository {
         }
       });
 
-  /// Saves the name, MAC and status and config of [trap], adding the camera if it is
-  /// new. Everything else stored for an existing camera (last config,
-  /// location, notes, extra, createdAt) is left untouched.
+  /// Saves what [trap] knows (name, MAC, status, config, location), adding
+  /// the camera if it is new. A `null` config or location keeps the stored
+  /// one, and everything else stored for an existing camera (notes, extra,
+  /// createdAt) is left untouched.
   ///
   /// Throws [DuplicateBleMacException] if another camera has the same MAC.
   Future<void> saveCameraTrap(CameraTrap trap) => _db.transaction((txn) async {
@@ -109,6 +111,9 @@ class CameraDatabaseRepository {
         // yet": keep what's stored rather than erasing it.
         if (trap.config != null)
           DatabaseSchema.colConfigJson: CameraRecord.encodeConfig(trap.config),
+        // Same for the location: there is no "forget location" yet.
+        if (trap.location != null)
+          ...CameraRecord.locationColumns(trap.location),
         DatabaseSchema.colUpdatedAtMs: now.millisecondsSinceEpoch,
       },
       insertValues: CameraRecord.fromCameraTrap(
@@ -143,15 +148,15 @@ class CameraDatabaseRepository {
   Future<int> updateStatusLabel(String id, String? statusLabel) =>
       _updateFields(id, {DatabaseSchema.colStatusLabel: statusLabel});
 
-  /// Updates saved GPS coordinates for future macro-navigation.
+  /// Updates the stored location; without an `updatedAt` it's stamped now.
+  /// Pass `null` to clear it.
   Future<int> updateLocation(String id, CameraLocation? location) =>
-      _updateFields(id, {
-        DatabaseSchema.colLatitude: location?.latitude,
-        DatabaseSchema.colLongitude: location?.longitude,
-        DatabaseSchema.colLocationUpdatedAtMs: location == null
-            ? null
-            : (location.updatedAt ?? DateTime.now()).millisecondsSinceEpoch,
-      });
+      _updateFields(
+        id,
+        CameraRecord.locationColumns(
+          location?.copyWith(updatedAt: location.updatedAt ?? DateTime.now()),
+        ),
+      );
 
   Future<int> updateNotes(String id, String? notes) =>
       _updateFields(id, {DatabaseSchema.colNotes: notes});

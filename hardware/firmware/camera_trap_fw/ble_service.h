@@ -17,3 +17,5 @@ void   ble_notify_status(const String& json);
 void   ble_notify_response(const String& json);
 void   ble_update_config_value(const String& json);
 String ble_device_name();
+
+void ble_set_advertising(bool on);   // false = wstrzymaj reklamowanie (np. na czas streamu Wi-Fi)

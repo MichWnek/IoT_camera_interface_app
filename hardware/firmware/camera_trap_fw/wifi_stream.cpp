@@ -2,10 +2,14 @@
 #include "camera_grove.h"
 #include "config.h"
 #include "device_state.h"
+static volatile uint8_t  s_phase = 0;     // 0 poza streamem, 1 grab, 2 boundary, 3 header, 4 jpeg
+static volatile uint32_t s_phaseMs = 0, s_lastBytes = 0;
+#define PHASE(p) do { s_phase = (p); s_phaseMs = millis(); } while (0)
 
 #include <WiFi.h>
 #include <esp_http_server.h>
 #include <vector>
+#include <lwip/sockets.h>
 
 #define PART_BOUNDARY "camtrapframe"
 static const char* STREAM_CONTENT_TYPE = "multipart/x-mixed-replace;boundary=" PART_BOUNDARY;
@@ -89,6 +93,11 @@ static esp_err_t capture_handler(httpd_req_t* req) {
 
 // MJPEG – każdy klient działa w tasku serwera na porcie 81 aż do rozłączenia.
 static esp_err_t stream_handler(httpd_req_t* req) {
+  int fd = httpd_req_to_sockfd(req);
+  struct timeval tv = {1, 0};                         // maks. 1 s na jedną wysyłkę
+  setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
+  int one = 1;
+  setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof(one));
   if (!camera_ready()) {
     httpd_resp_set_status(req, "503 Service Unavailable");
     httpd_resp_sendstr(req, "camera not available (send WAKE_UP or check wiring)");
@@ -109,7 +118,12 @@ static esp_err_t stream_handler(httpd_req_t* req) {
   esp_err_t res = ESP_OK;
 
   while (!s_stopping) {
+    if (ESP.getMaxAllocHeap() < 10000) {      // za mało pamięci na kolejną ramkę
+      vTaskDelay(pdMS_TO_TICKS(200));
+      continue;
+    }
     touch();
+    PHASE(1);
     if (!camera_grab(jpg)) {
       if (++failures > 20) { res = ESP_FAIL; break; }
       vTaskDelay(pdMS_TO_TICKS(100));
@@ -117,16 +131,22 @@ static esp_err_t stream_handler(httpd_req_t* req) {
     }
     failures = 0;
     size_t n = snprintf(part, sizeof(part), STREAM_PART, (unsigned)jpg.size());
+    PHASE(2);
     res = httpd_resp_send_chunk(req, STREAM_BOUNDARY, strlen(STREAM_BOUNDARY));
+    PHASE(3);
     if (res == ESP_OK) res = httpd_resp_send_chunk(req, part, n);
+    PHASE(4); s_lastBytes = jpg.size();
     if (res == ESP_OK) res = httpd_resp_send_chunk(req, (const char*)jpg.data(), jpg.size());
     if (res != ESP_OK) break;  // klient się rozłączył
 
     if (++frames % 20 == 0) {
-      Serial.printf("[WIFI] stream: %.1f fps, ramka %u B\n",
-                    frames * 1000.0f / (millis() - t0), (unsigned)jpg.size());
+      Serial.printf("[WIFI] stream: %.1f fps, ramka %u B, heap %u (min %u, max blok %u)\n",
+                    frames * 1000.0f / (millis() - t0), (unsigned)jpg.size(),
+                    (unsigned)ESP.getFreeHeap(), (unsigned)ESP.getMinFreeHeap(),
+                    (unsigned)ESP.getMaxAllocHeap());
     }
   }
+  PHASE(0);
 
   state_set_stream_clients(-1);
   s_clients--;
@@ -140,6 +160,7 @@ static bool start_servers() {
   cfg.server_port = HTTP_PORT;
   cfg.ctrl_port = 32768;
   cfg.max_uri_handlers = 8;
+  cfg.lru_purge_enable = true;
 
   httpd_uri_t index_uri      = {"/",           HTTP_GET, index_handler,      nullptr};
   httpd_uri_t status_uri     = {"/status",     HTTP_GET, status_handler,     nullptr};
@@ -147,6 +168,7 @@ static bool start_servers() {
   httpd_uri_t capture_uri    = {"/capture",    HTTP_GET, capture_handler,    nullptr};
   httpd_uri_t stream_uri     = {"/stream",     HTTP_GET, stream_handler,     nullptr};
 
+  cfg.stack_size = 8192;  // domyślne 4 KB jest za mało przy String/vector z obrazem
   if (httpd_start(&s_httpd, &cfg) != ESP_OK) return false;
   httpd_register_uri_handler(s_httpd, &index_uri);
   httpd_register_uri_handler(s_httpd, &status_uri);
@@ -206,6 +228,7 @@ bool wifi_enable(String& error) {
     state_set_flag(ERR_WIFI, true);
     return false;
   }
+  WiFi.setSleep(false);   // bez power save w AP; jitter radia psuje I2C
   s_info.mode = "ap";
   s_info.ssid = ssid;
   s_info.password = AP_PASSWORD;
@@ -238,6 +261,7 @@ void wifi_disable() {
 #else
   WiFi.softAPdisconnect(true);
 #endif
+  delay(300);
   WiFi.mode(WIFI_OFF);
   s_on = false;
   s_info = WifiInfo();
@@ -250,6 +274,14 @@ bool wifi_is_on() { return s_on; }
 WifiInfo wifi_info() { return s_info; }
 
 void wifi_loop() {
+    if (s_phase != 0 && millis() - s_phaseMs > 3000) {
+    static uint32_t lastPrint = 0;
+    if (millis() - lastPrint > 2000) {
+      lastPrint = millis();
+      Serial.printf("[WIFI] stream stoi w fazie %u od %lu ms (ramka %u B)\n",
+                    s_phase, millis() - s_phaseMs, (unsigned)s_lastBytes);
+    }
+  }
 #if WIFI_IDLE_TIMEOUT_MS > 0
   if (!s_on) return;
   if (s_clients > 0) return;

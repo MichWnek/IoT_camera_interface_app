@@ -53,6 +53,8 @@ static void load_class_names() {
   std::vector<uint8_t> raw((b64.length() * 3) / 4 + 4);
   size_t len = 0;
   if (mbedtls_base64_decode(raw.data(), raw.size(), &len, (const uint8_t*)b64.c_str(), b64.length()) != 0) return;
+  raw[len] = 0;
+  Serial.printf("[CAM] INFO modelu: %.300s\n", (const char*)raw.data());
   JsonDocument doc;
   if (deserializeJson(doc, (const char*)raw.data(), len)) return;
   for (JsonVariant c : doc["classes"].as<JsonArray>()) {
@@ -73,6 +75,8 @@ static void collect_detections() {
   s_lastDetMs = millis();
 }
 
+static void shrink_rx() { s_ai.set_rx_buffer(12 * 1024); }  // ramka ~5 KB, 12 KB wystarcza
+
 bool camera_power_on() {
   lock();
   if (!s_ready) {
@@ -81,9 +85,16 @@ bool camera_power_on() {
     digitalWrite(GROVE_POWER_PIN, GROVE_POWER_ON_LEVEL);
     delay(300);
 #endif
-    uint32_t t0 = millis();
+
+// FIX: zwiększenie bufora I2C dla Seeed SSCMA
+#if defined(ARDUINO_ARCH_ESP32)
+    size_t wireBuf = Wire.setBufferSize(256);
+    Serial.printf("[CAM] Wire buffer: %u bytes\n", (unsigned)wireBuf);
+#endif
+
+uint32_t t0 = millis();
     while (!s_ready && millis() - t0 < GROVE_BOOT_TIMEOUT_MS) {
-      s_ready = s_ai.begin(&Wire);  // biblioteka sama robi Wire.begin(); bez resetu – szybko
+      s_ready = s_ai.begin(&Wire, -1, 0x62, /*wait_delay=*/0, 400000);  // biblioteka sama robi Wire.begin(); bez resetu – szybko
       if (!s_ready) delay(250);
     }
 #if GROVE_RESET_PIN >= 0
@@ -95,6 +106,7 @@ bool camera_power_on() {
     }
 #endif
     if (s_ready) {
+      shrink_rx();
       s_ai.clean_actions();         // na wypadek pozostawionego save_jpeg()
       load_class_names();
       Serial.printf("[CAM] Grove OK (%u ms), klasy modelu: %u\n", (unsigned)(millis() - t0),
@@ -125,12 +137,54 @@ void camera_power_off() {
   // bez sterowania zasilaniem moduł zostaje włączony i gotowy
 }
 
+static int      s_failStreak  = 0;
+static uint32_t s_lastResetMs = 0;
+#define RECOVER_AFTER_FAILS 2      // reset po tylu błędach z rzędu
+#define RECOVER_COOLDOWN_MS 5000   // nie częściej niż co 5 s
+#define RECOVER_BOOT_MS     8000   // ile czekać, aż moduł wstanie
+
+// Wołać TYLKO pod lock().
+static void camera_recover() {
+  if (s_lastResetMs && millis() - s_lastResetMs < RECOVER_COOLDOWN_MS) return;
+  s_lastResetMs = millis();
+  Serial.println("[CAM] reset modulu");
+  uint32_t t0 = millis();
+  s_ai.begin(&Wire, GROVE_RESET_PIN, 0x62, 0, 400000);   // impuls na RST
+  bool up = false;
+  while (!up && millis() - t0 < RECOVER_BOOT_MS) {       // czekaj na gotowość
+    up = s_ai.begin(&Wire, -1, 0x62, 0, 400000);
+    if (!up) delay(250);
+  }
+  if (up) {
+    shrink_rx();
+    s_ai.clean_actions();
+  }
+  Serial.printf("[CAM] po resecie: %s (%u ms)\n", up ? "OK" : "BRAK ODPOWIEDZI",
+                (unsigned)(millis() - t0));
+}
+
+// Wołać pod lock(), zaraz po invoke().
+static void note_result(int rc) {
+  if (rc == CMD_OK) { s_failStreak = 0; return; }
+  if ((rc == CMD_ETIMEDOUT || rc == CMD_ENOMEM) && ++s_failStreak >= RECOVER_AFTER_FAILS) {
+    s_failStreak = 0;
+    camera_recover();
+  }
+}
+
 bool camera_classify(Classification& out) {
   out = {false, 0, 0, ""};
   if (!s_ready) return false;
   lock();
   // invoke(times, filter=true) -> moduł odsyła same wyniki, bez obrazu
-  bool ok = s_ai.invoke(1, true, false) == CMD_OK;
+  uint32_t t = millis();
+  int rc = s_ai.invoke(1, false, true);
+  Serial.printf("[CAM] invoke rc=%d, %u ms, img=%u B\n", rc, millis() - t, s_ai.last_image().length());
+  bool ok = (rc == CMD_OK);
+
+  if (!ok) {
+    Serial.printf("[CAM] CLASSIFY invoke error: %d\n", rc);
+  }
   if (ok) {
     collect_detections();
     for (const Detection& d : s_lastDet) {
@@ -143,6 +197,8 @@ bool camera_classify(Classification& out) {
     }
     out.animal = out.score > 0;  // s_lastDet zawiera już tylko wyniki >= progu AI
   }
+  if (rc == CMD_OK) s_failStreak = 0;
+  note_result(rc);
   unlock();
   state_set_flag(ERR_CAMERA, !ok);
   return ok;
@@ -151,12 +207,21 @@ bool camera_classify(Classification& out) {
 bool camera_grab(std::vector<uint8_t>& jpg) {
   if (!s_ready) return false;
   lock();
-  bool ok = s_ai.invoke(1, false, true) == CMD_OK;  // z obrazem (base64)
+  uint32_t t = millis();
+  int rc = s_ai.invoke(1, false, true);
+  Serial.printf("[CAM] invoke rc=%d, %u ms, img=%u B\n", rc, millis() - t, s_ai.last_image().length());
+  bool ok = (rc == CMD_OK);
+
+  if (!ok) {
+    Serial.printf("[CAM] IMAGE invoke error: %d\n", rc);
+  }
   String b64;
   if (ok) {
     b64 = s_ai.last_image();
     collect_detections();
   }
+  if (rc == CMD_OK) s_failStreak = 0;
+  note_result(rc);
   unlock();
   if (!ok || !b64.length()) return false;
 
@@ -180,7 +245,8 @@ bool camera_grove_sd_save(bool on) {
 bool camera_record_frame_on_grove() {
   if (!s_ready) return false;
   lock();
-  bool ok = s_ai.invoke(1, !GROVE_SD_FETCH_IMAGE, GROVE_SD_FETCH_IMAGE) == CMD_OK;
+  bool ok = s_ai.invoke(1, false,
+                      GROVE_SD_FETCH_IMAGE) == CMD_OK;
   if (ok) collect_detections();
   unlock();
   return ok;

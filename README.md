@@ -73,7 +73,7 @@ flutter build apk --dart-define=FAKE_CAMERAS=true  # tryb testowy
 
 Plik: `build/app/outputs/flutter-apk/app-release.apk`. Na telefonie trzeba zezwolić na
 instalację z nieznanych źródeł albo zainstalować przez `adb install app-release.apk`.
-APK jest podpisany kluczem debug: tylko do testów, nie do sklepu.
+APK jest podpisany dedykowanym kluczem release. Release 0.1.0 dostępny w zakładce Releases
 
 ## Test z kamerą krok po kroku
 

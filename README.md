@@ -5,7 +5,8 @@ Aplikacja na Androida do obsługi fotopułapek: łączy się z kamerą przez Blu
 z powrotem do kamery kompasem i GPS.
 
 Protokół BLE i Wi-Fi: [`docs/app_integration.md`](docs/app_integration.md),
-firmware: [`hardware/README.md`](hardware/README.md).
+firmware: [`hardware/README.md`](hardware/README.md),
+model AI na Grove (YOLOv8n, wyniki, wgranie): [`model/README.md`](model/README.md).
 
 ## Wymagania
 

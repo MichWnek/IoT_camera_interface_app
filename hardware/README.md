@@ -89,7 +89,8 @@ Czułości tego czujnika nie da się zmienić programowo.
    - `RECORD_TARGET`: `GROVE_SD` (domyślnie) – zdjęcia zapisuje sam Grove na swoją kartę microSD;
      `ESP_SD` – ESP pobiera JPEG po I2C (wolno, ok. 1–5 kl./s) i zapisuje na własną kartę SD,
    - `ANIMAL_CLASS_NAMES` – które klasy modelu liczą się jako zwierzę.
-5. **Model na Grove** wgrywasz przez SenseCraft AI (przeglądarka, USB-C modułu). Przy starcie ESP wypisuje
+5. **Model na Grove** wgrywasz przez SenseCraft AI (przeglądarka, USB-C modułu). Dotrenowany model
+   i zalecany próg `ai`: [`model/README.md`](../model/README.md). Przy starcie ESP wypisuje
    w Serial Monitorze listę klas modelu i oznacza te, które uzna za zwierzę. Do testów w domu
    z modelem „person” dopisz `person` do `ANIMAL_CLASS_NAMES`.
 
